@@ -28,8 +28,6 @@
 require_once __DIR__ . '/dkim_test_verifier.php';
 
 /**
- * Exposes the signing step of the MTA transport.
- *
  * @package Mail
  * @subpackage Tests
  */
@@ -40,6 +38,12 @@ class ezcMailDkimTestNoConstructorMail extends ezcMail
     }
 }
 
+/**
+ * Exposes the signing step of the MTA transport.
+ *
+ * @package Mail
+ * @subpackage Tests
+ */
 class ezcMailDkimTestMtaTransport extends ezcMailMtaTransport
 {
     public function additional( ezcMail $mail, $headers, $body )
