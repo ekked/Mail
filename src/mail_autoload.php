@@ -98,6 +98,7 @@ return array(
     'ezcMailTransportMta'               => 'Mail/transports/mta/transport_mta.php',
     'ezcMailTransportSmtp'              => 'Mail/transports/smtp/transport_smtp.php',
     'ezcMailVariableSet'                => 'Mail/transports/variable/var_set.php',
+    'ezcMailVerp'                       => 'Mail/verp.php',
     'ezcMailVirtualFile'                => 'Mail/parts/fileparts/virtual_file.php',
 );
 ?>
