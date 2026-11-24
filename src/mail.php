@@ -96,6 +96,9 @@
  *                                             function filter_var FILTER_VALIDATE_EMAIL.
  * @property ezcMailOptions $options
  *           Options for generating mail. See {@link ezcMailOptions}.
+ * @property ezcMailDkimSigner|null $dkimSigner
+ *           If set, generate() puts a DKIM-Signature field in front of the
+ *           headers. See {@link ezcMailDkimSigner}. Default null (unsigned).
  *
  * @apichange Remove the support for the deprecated property messageID.
  *
@@ -153,6 +156,7 @@ class ezcMail extends ezcMailPart
         $this->properties['body'] = null;
         $this->properties['messageId'] = null;
         $this->properties['returnPath'] = null;
+        $this->properties['dkimSigner'] = null;
 
         if ( $options === null )
         {
@@ -194,6 +198,14 @@ class ezcMail extends ezcMailPart
                 if ( $value !== null && !$this->validateReturnPath( $value->email ) )
                 {
                     throw new ezcBaseValueException( $name, $value->email, 'a valid email address or null' );
+                }
+                $this->properties[$name] = $value;
+                break;
+
+            case 'dkimSigner':
+                if ( $value !== null && !$value instanceof ezcMailDkimSigner )
+                {
+                    throw new ezcBaseValueException( $name, $value, 'ezcMailDkimSigner or null' );
                 }
                 $this->properties[$name] = $value;
                 break;
@@ -278,6 +290,7 @@ class ezcMail extends ezcMailPart
             case 'body':
             case 'messageId':
             case 'returnPath':
+            case 'dkimSigner':
                 return $this->properties[$name];
 
             case 'messageID': // deprecated version
@@ -311,6 +324,7 @@ class ezcMail extends ezcMailPart
             case 'body':
             case 'messageId':
             case 'returnPath':
+            case 'dkimSigner':
                 return isset( $this->properties[$name] );
 
             case 'messageID': // deprecated version
@@ -352,6 +366,29 @@ class ezcMail extends ezcMailPart
     public function addBcc( ezcMailAddress $address )
     {
         $this->properties['bcc'][] = $address;
+    }
+
+    /**
+     * Returns the complete mail: headers, an empty line and the body.
+     *
+     * With a {@link ezcMailDkimSigner} in the property $dkimSigner the
+     * DKIM-Signature field is put in front of the headers. Headers and body
+     * are generated once and the signature covers exactly that text.
+     *
+     * @return string
+     */
+    public function generate()
+    {
+        if ( $this->properties['dkimSigner'] === null )
+        {
+            return parent::generate();
+        }
+
+        $headers = $this->generateHeaders();
+        $body = $this->generateBody();
+        $lineBreak = ezcMailTools::lineBreak();
+        $signature = $this->properties['dkimSigner']->signatureHeader( $headers, $body );
+        return $signature . $lineBreak . $headers . $lineBreak . $body;
     }
 
     /**
