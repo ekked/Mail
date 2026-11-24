@@ -42,6 +42,8 @@
  *  - sequence: replies used, in order, for AUTH commands and for every line
  *              which is not a known SMTP command (e.g. AUTH continuation
  *              lines)
+ *  - refuse_rcpt: list of substrings; a RCPT line containing one of them is
+ *              answered with "550 No such user"
  *
  * Like many real servers, the end of the DATA section is detected on a line
  * consisting of a single dot, whatever line ending follows it.
@@ -51,7 +53,7 @@
  */
 
 $config = json_decode( base64_decode( $argv[1] ), true );
-$config += array( 'ehlo' => '250 localhost', 'helo' => '250 localhost', 'sequence' => array(), 'tls' => false );
+$config += array( 'ehlo' => '250 localhost', 'helo' => '250 localhost', 'sequence' => array(), 'tls' => false, 'refuse_rcpt' => array() );
 $config += array( 'ehlo_tls' => $config['ehlo'] );
 
 $certificate = null;
@@ -151,8 +153,19 @@ while ( ( $line = fgets( $connection ) ) !== false )
             $reply( $config['helo'] );
             break;
 
-        case 'MAIL':
         case 'RCPT':
+            foreach ( $config['refuse_rcpt'] as $needle )
+            {
+                if ( strpos( $line, $needle ) !== false )
+                {
+                    $reply( '550 No such user' );
+                    break 2;
+                }
+            }
+            $reply( '250 OK' );
+            break;
+
+        case 'MAIL':
         case 'RSET':
         case 'NOOP':
             $reply( '250 OK' );

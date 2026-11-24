@@ -66,6 +66,14 @@
  *           decreasing strength order. If one method fails an exception will be
  *           thrown. See the AUTH_* constants in the {@link ezcMailSmtpTransport}
  *           class.
+ * @property bool $verp
+ *           If true and the mail has a return path, every recipient gets its
+ *           own SMTP transaction with a VERP encoded envelope sender (see
+ *           {@link ezcMailVerp}), so that a bounce identifies the recipient.
+ *           Default is false.
+ * @property string $verpDelimiter
+ *           Delimiter between the local part of the return path and the
+ *           encoded recipient: '+' or '-'. Default is '+'.
  *
  * @package Mail
  * @version //autogen//
@@ -86,6 +94,8 @@ class ezcMailSmtpTransportOptions extends ezcMailTransportOptions
         $this->connectionType = ezcMailSmtpTransport::CONNECTION_PLAIN; // default is plain connection
         $this->connectionOptions = array(); // default is no extra connection options
         $this->preferredAuthMethod = null; // default is to try the AUTH methods supported by the SMTP server
+        $this->verp = false; // default is one transaction for all recipients
+        $this->verpDelimiter = '+';
 
         parent::__construct( $options );
     }
@@ -131,6 +141,22 @@ class ezcMailSmtpTransportOptions extends ezcMailTransportOptions
                 if ( !in_array( $value, $supportedAuthMethods ) )
                 {
                     throw new ezcBaseValueException( $name, $value, implode( ' | ', $supportedAuthMethods ) );
+                }
+                $this->properties[$name] = $value;
+                break;
+
+            case 'verp':
+                if ( !is_bool( $value ) )
+                {
+                    throw new ezcBaseValueException( $name, $value, 'bool' );
+                }
+                $this->properties[$name] = $value;
+                break;
+
+            case 'verpDelimiter':
+                if ( $value !== '+' && $value !== '-' )
+                {
+                    throw new ezcBaseValueException( $name, $value, "'+' or '-'" );
                 }
                 $this->properties[$name] = $value;
                 break;

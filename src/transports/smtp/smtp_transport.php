@@ -491,8 +491,47 @@ class ezcMailSmtpTransport implements ezcMailTransport
                 $recipients[] = $address->email;
             }
 
+            // With VERP every distinct recipient gets its own transaction with
+            // its own envelope sender. The first one is sent by the code
+            // below, the others are kept in $furtherTransactions.
+            $furtherTransactions = array();
+            if ( $this->options->verp && isset( $mail->returnPath ) )
+            {
+                $transactions = array();
+                $seen = array();
+                try
+                {
+                    foreach ( $recipients as $email )
+                    {
+                        $key = strtolower( $email );
+                        if ( isset( $seen[$key] ) )
+                        {
+                            continue;
+                        }
+                        $seen[$key] = true;
+                        $transactions[] = array(
+                            ezcMailVerp::encodeAddress( $from, $email, $this->options->verpDelimiter ),
+                            $email
+                        );
+                    }
+                }
+                catch ( ezcMailException $e )
+                {
+                    throw new ezcMailTransportException( $e->getMessage() );
+                }
+                $first = array_shift( $transactions );
+                $furtherTransactions = $transactions;
+                $from = $first[0];
+                $recipients = array( $first[1] );
+            }
+
             // check all envelope addresses before anything is sent, so that
             // an invalid address does not leave a half-finished transaction
+            foreach ( $furtherTransactions as $transaction )
+            {
+                $this->composeSmtpMailAddress( $transaction[0], true );
+                $this->composeSmtpMailAddress( $transaction[1] );
+            }
             $this->composeSmtpMailAddress( $from, true );
             foreach ( $recipients as $email )
             {
@@ -535,6 +574,28 @@ class ezcMailSmtpTransport implements ezcMailTransport
             if ( $this->getReplyCode( $error ) !== '250' )
             {
                 throw new ezcMailTransportSmtpException( "Error: {$error}" );
+            }
+
+            // the remaining VERP transactions reuse the generated data
+            foreach ( $furtherTransactions as $transaction )
+            {
+                try
+                {
+                    $this->cmdMail( $transaction[0] );
+                    $this->cmdRcpt( $transaction[1] );
+                    $this->cmdData();
+                    $this->sendData( $data );
+                    $this->sendData( '.' );
+
+                    if ( $this->getReplyCode( $error ) !== '250' )
+                    {
+                        throw new ezcMailTransportSmtpException( "Error: {$error}" );
+                    }
+                }
+                catch ( ezcMailTransportSmtpException $e )
+                {
+                    throw new ezcMailTransportSmtpException( "Sending to {$transaction[1]} failed: " . $e->getMessage() );
+                }
             }
         }
         catch ( ezcMailTransportSmtpException $e )
