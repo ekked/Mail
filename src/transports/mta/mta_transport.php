@@ -77,7 +77,7 @@ class ezcMailMtaTransport implements ezcMailTransport
             $sanitized = preg_replace( '([^' . self::RETURN_PATH_CHARS . '])', '', $mail->returnPath->email );
             $additionalParameters = "-f{$sanitized}";
         }
-        if ( $mail->dkimSigner !== null )
+        if ( isset( $mail->dkimSigner ) )
         {
             $headers = $this->signedAdditionalHeaders( $mail, $headers, $body );
         }

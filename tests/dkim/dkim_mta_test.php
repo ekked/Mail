@@ -33,6 +33,13 @@ require_once __DIR__ . '/dkim_test_verifier.php';
  * @package Mail
  * @subpackage Tests
  */
+class ezcMailDkimTestNoConstructorMail extends ezcMail
+{
+    public function __construct()
+    {
+    }
+}
+
 class ezcMailDkimTestMtaTransport extends ezcMailMtaTransport
 {
     public function additional( ezcMail $mail, $headers, $body )
@@ -123,4 +130,11 @@ class ezcMailDkimMtaTest extends ezcTestCase
         $additional = $transport->additional( $mail, $headers, $body );
         $this->assertStringEndsWith( ezcMailTools::lineBreak() . $headers, $additional );
     }
+
+    public function testSubclassWithoutConstructorCountsAsUnsigned()
+    {
+        $mail = new ezcMailDkimTestNoConstructorMail();
+        $this->assertFalse( isset( $mail->dkimSigner ) );
+    }
 }
+
