@@ -379,7 +379,9 @@ class ezcMail extends ezcMailPart
      */
     public function generate()
     {
-        if ( $this->properties['dkimSigner'] === null )
+        // A subclass that skips the constructor has no entry for the signer.
+        $signer = isset( $this->properties['dkimSigner'] ) ? $this->properties['dkimSigner'] : null;
+        if ( $signer === null )
         {
             return parent::generate();
         }
@@ -387,7 +389,7 @@ class ezcMail extends ezcMailPart
         $headers = $this->generateHeaders();
         $body = $this->generateBody();
         $lineBreak = ezcMailTools::lineBreak();
-        $signature = $this->properties['dkimSigner']->signatureHeader( $headers, $body );
+        $signature = $signer->signatureHeader( $headers, $body );
         return $signature . $lineBreak . $headers . $lineBreak . $body;
     }
 

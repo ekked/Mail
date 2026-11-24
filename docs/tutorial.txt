@@ -893,6 +893,56 @@ available on the next request.
 .. _iconv: http://php.net/manual/en/function.iconv.php
 
 
+Signing mail with DKIM
+======================
+
+A mail can carry a DKIM signature (RFC 6376, rsa-sha256 with relaxed/relaxed
+canonicalization). Create a signer from the options and set it on the mail
+before sending: ::
+
+    $signer = new ezcMailDkimSigner( new ezcMailDkimOptions( array(
+        'domain' => 'example.com',
+        'selector' => 'mail2026',
+        'privateKeyFile' => '/etc/dkim/example.com.key',
+    ) ) );
+
+    $mail = new ezcMailComposer();
+    // [...]
+    $mail->dkimSigner = $signer;
+
+    $transport = new ezcMailMtaTransport();
+    $transport->send( $mail );
+
+Options of ezcMailDkimOptions:
+
+- *domain* (d= tag) and *selector* (s= tag): required.
+- *privateKeyFile*: path of the PEM file with the RSA private key, required.
+- *passphrase*: passphrase of an encrypted key, default '' (unencrypted).
+- *headers*: names of the header fields to sign. From is always signed, Bcc
+  never, and fields the mail does not carry are left out.
+- *identity* (i= tag): must end in "@domain" or "@sub.domain", default none.
+- *timestamp* (t= tag): default true.
+- *expiration* (x= tag): seconds the signature stays valid, default 0 (none).
+
+The key is read once, when the signer is created. Neither the key nor the
+passphrase appear in exception messages.
+
+Which transports sign: the signature is added by ezcMail::generate(), so every
+transport that sends the generated text signs the mail, for example the SMTP
+transport. The MTA transport builds the To and Subject fields
+itself for mail(), so it signs those together with the other headers and puts
+the signature first among the additional headers. The signer needs the PHP
+extension openssl.
+
+Publish the public key in DNS as a TXT record at
+"<selector>._domainkey.<domain>", for example
+"mail2026._domainkey.example.com": ::
+
+    v=DKIM1; k=rsa; p=<base64 of the public key>
+
+Keep the private key file readable only by the web server user.
+
+
 Security
 ========
 
