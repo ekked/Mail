@@ -49,6 +49,7 @@ return array(
     'ezcMailComposerOptions'            => 'Mail/options/composer_options.php',
     'ezcMailContentDispositionHeader'   => 'Mail/structs/content_disposition_header.php',
     'ezcMailDeliveryStatus'             => 'Mail/parts/delivery_status.php',
+    'ezcMailDkimOptions'                => 'Mail/options/dkim_options.php',
     'ezcMailDeliveryStatusParser'       => 'Mail/parser/parts/delivery_status_parser.php',
     'ezcMailFeedbackReport'             => 'Mail/parts/feedback_report.php',
     'ezcMailFeedbackReportParser'       => 'Mail/parser/parts/feedback_report_parser.php',
