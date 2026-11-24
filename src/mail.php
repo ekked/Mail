@@ -394,6 +394,62 @@ class ezcMail extends ezcMailPart
     }
 
     /**
+     * Sets the List-Unsubscribe header (and optionally List-Unsubscribe-Post).
+     *
+     * Each entry of $uris must be an absolute URI with the scheme https, http
+     * or mailto, and must not contain white space, control characters or the
+     * characters '<', '>' and ','. All URIs are validated before any header is
+     * changed, so a failed call leaves the mail untouched.
+     *
+     * If $oneClick is true at least one https URI is required, and the header
+     * "List-Unsubscribe-Post: List-Unsubscribe=One-Click" (RFC 8058) is set.
+     * If it is false, a List-Unsubscribe-Post header set earlier is removed.
+     *
+     * @throws ezcMailException
+     *         if $uris is empty, if a URI is not valid, or if $oneClick is
+     *         true and no https URI is given
+     * @param array(string) $uris
+     * @param bool $oneClick
+     */
+    public function setListUnsubscribe( array $uris, $oneClick = false )
+    {
+        if ( count( $uris ) === 0 )
+        {
+            throw new ezcMailException( 'At least one List-Unsubscribe URI is required.' );
+        }
+
+        $hasHttps = false;
+        foreach ( $uris as $uri )
+        {
+            if ( !is_string( $uri )
+                || !preg_match( '/^(https|http|mailto):[^\x00-\x20\x7F-\xFF<>,]+\z/i', $uri ) )
+            {
+                $shown = is_string( $uri ) ? addcslashes( $uri, "\0..\37\177" ) : gettype( $uri );
+                throw new ezcMailException( "Invalid List-Unsubscribe URI '{$shown}': expected an https, http or mailto URI without white space, control characters, '<', '>' or ','." );
+            }
+            if ( strncasecmp( $uri, 'https:', 6 ) === 0 )
+            {
+                $hasHttps = true;
+            }
+        }
+
+        if ( $oneClick && !$hasHttps )
+        {
+            throw new ezcMailException( 'One-click unsubscribe requires at least one https URI in List-Unsubscribe.' );
+        }
+
+        $this->setHeader( 'List-Unsubscribe', '<' . implode( '>, <', $uris ) . '>' );
+        if ( $oneClick )
+        {
+            $this->setHeader( 'List-Unsubscribe-Post', 'List-Unsubscribe=One-Click' );
+        }
+        else
+        {
+            unset( $this->headers['List-Unsubscribe-Post'] );
+        }
+    }
+
+    /**
      * Returns the generated body part of this mail.
      *
      * Returns an empty string if no body has been set.
