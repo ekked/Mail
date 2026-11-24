@@ -297,6 +297,72 @@ the stripBccHeader option from ezcMailOptions::
 
     $mail = new ezcMail( $options );
 
+VERP return paths
+-----------------
+
+With VERP (variable envelope return path) every recipient of a bulk mail gets
+its own envelope sender, so that a bounce message identifies the recipient even
+when the mail server quotes no headers. Set the return path of the mail and
+switch the option on::
+
+    $mail->returnPath = new ezcMailAddress( 'bounces@example.org' );
+
+    $options = new ezcMailSmtpTransportOptions();
+    $options->verp = true;          // default is false
+    $options->verpDelimiter = '+';  // '+' (default) or '-'
+
+    $transport = new ezcMailSmtpTransport( 'smtp.example.org', '', '', null, $options );
+    $transport->send( $mail );
+
+The transport then sends one SMTP transaction per recipient, with the envelope
+sender ``bounces+joe=example.net@example.org`` for ``joe@example.net``. Without
+a return path, or with the option off, all recipients share one transaction as
+before.
+
+The helper class ezcMailVerp builds and reads these addresses:
+
+- ``encodeAddress( $base, $recipient )`` encodes a recipient. Letters, digits,
+  "." and "-" of the recipient's local part stay as they are, every other
+  byte becomes "+XX" (upper-case hexadecimal), and the "@" becomes "=". The
+  last "=" of the result therefore always separates local part and domain.
+- ``encodeTag( $base, $tag )`` carries an opaque tag instead of a recipient, for
+  example a send item code (``bounces+abc123@example.org``). A tag consists of
+  letters, digits, ".", "=" and "-".
+- ``decodeAddress()`` and ``decodeTag()`` reverse this. An address which does
+  not match the expected form, or does not belong to the base address, yields
+  null; decoding never guesses.
+
+The limits of RFC 5321 apply: at most 64 characters in the local part and 254
+in the whole address; longer results are rejected with an ezcMailException.
+
+The mail server must deliver ``bounces+anything@example.org`` to the mailbox
+``bounces@example.org``. With Postfix this is the recipient delimiter
+(``recipient_delimiter = +``); the ``verpDelimiter`` option has to match it.
+
+List-Unsubscribe
+----------------
+
+ezcMail::setListUnsubscribe() sets the List-Unsubscribe header (RFC 2369) and,
+for one-click unsubscribing, List-Unsubscribe-Post (RFC 8058)::
+
+    $mail->setListUnsubscribe(
+        array( 'https://example.org/unsubscribe/abc123', 'mailto:unsubscribe@example.org' ),
+        true
+    );
+
+Every address must be an absolute URI with the scheme https, http or mailto,
+without white space, control characters, non-ASCII bytes, "<", ">" or ",". All addresses are
+checked before a header is changed, so a failing call leaves the mail as it
+was, and an ezcMailException is thrown. With the second argument true at least
+one https address is required, and the header ``List-Unsubscribe-Post:
+List-Unsubscribe=One-Click`` is added. A later call with false removes it.
+
+For one-click unsubscribing the receiving provider posts
+``List-Unsubscribe=One-Click`` to the https address, so that address must accept
+a POST. RFC 8058 also requires that a DKIM signature covers both the
+List-Unsubscribe and the List-Unsubscribe-Post header; sign the mail
+accordingly, or providers will ignore the one-click request.
+
 Character encoding
 ------------------
 
