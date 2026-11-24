@@ -62,6 +62,7 @@ class ezcMailDkimSignerTest extends ezcTestCase
     protected function tearDown(): void
     {
         ezcMailTools::setLineBreak( $this->savedLineBreak );
+        $this->tearDownTempFiles();
     }
 
     private function signer( array $options = array() )
@@ -305,5 +306,166 @@ class ezcMailDkimSignerTest extends ezcTestCase
                 $this->assertStringContainsString( $missing, $e->getMessage() );
             }
         }
+    }
+
+    /**
+     * Temporary files created by a test, removed in tearDown().
+     *
+     * @var array(string)
+     */
+    private $tempFiles = array();
+
+    /**
+     * Writes $content to a new temporary file that is removed after the test.
+     */
+    private function tempFile( $content )
+    {
+        $file = tempnam( sys_get_temp_dir(), 'dkimkey' );
+        $this->assertNotFalse( $file );
+        $this->tempFiles[] = $file;
+        file_put_contents( $file, $content );
+        chmod( $file, 0600 );
+        return $file;
+    }
+
+    /**
+     * Creates a key of the given type, or skips the test when openssl cannot.
+     */
+    private function newKey( array $config )
+    {
+        $key = @openssl_pkey_new( $config );
+        while ( openssl_error_string() !== false )
+        {
+        }
+        if ( $key === false )
+        {
+            $this->markTestSkipped( 'openssl cannot generate this key here.' );
+        }
+        return $key;
+    }
+
+    private function exportKey( $key, $passphrase = null )
+    {
+        $pem = '';
+        $this->assertTrue( openssl_pkey_export( $key, $pem, $passphrase ) );
+        return $pem;
+    }
+
+    /**
+     * Asserts that the constructor throws $class and that the message leaks
+     * neither key text nor passphrase. Returns the exception message.
+     */
+    private function assertKeyFails( $class, $file, $passphrase = '', $secret = null )
+    {
+        try
+        {
+            $this->signer( array( 'privateKeyFile' => $file, 'passphrase' => $passphrase ) );
+        }
+        catch ( Exception $e )
+        {
+            $this->assertInstanceOf( $class, $e );
+            $this->assertStringNotContainsString( 'PRIVATE KEY', $e->getMessage() );
+            if ( $secret !== null )
+            {
+                $this->assertStringNotContainsString( $secret, $e->getMessage() );
+            }
+            return $e->getMessage();
+        }
+        $this->fail( "Expected {$class} not thrown." );
+    }
+
+    public function testMissingKeyFile()
+    {
+        $file = sys_get_temp_dir() . '/dkimkey-does-not-exist-' . uniqid();
+        $this->assertKeyFails( 'ezcBaseFileNotFoundException', $file );
+    }
+
+    public function testUnreadableKeyFile()
+    {
+        if ( function_exists( 'posix_geteuid' ) && posix_geteuid() === 0 )
+        {
+            $this->markTestSkipped( 'Running as root: file permissions are not enforced.' );
+        }
+        $file = $this->tempFile( $this->exportKey( $this->newKey( array( 'private_key_bits' => 2048 ) ) ) );
+        chmod( $file, 0000 );
+        try
+        {
+            clearstatcache();
+            if ( is_readable( $file ) )
+            {
+                $this->markTestSkipped( 'The file is still readable after chmod 000.' );
+            }
+            $this->assertKeyFails( 'ezcBaseFilePermissionException', $file );
+        }
+        finally
+        {
+            chmod( $file, 0600 );
+        }
+    }
+
+    public function testKeyFileWithPlainText()
+    {
+        $file = $this->tempFile( "this is not a key\n" );
+        $this->assertKeyFails( 'ezcMailException', $file );
+    }
+
+    public function testKeyFileWithGarbagePemBlock()
+    {
+        $file = $this->tempFile( "-----BEGIN PRIVATE KEY-----\nQUJDREVGR0hJSktMTU5PUA==\n-----END PRIVATE KEY-----\n" );
+        $this->assertKeyFails( 'ezcMailException', $file );
+    }
+
+    public function testEncryptedKeyWithWrongPassphrase()
+    {
+        $file = $this->tempFile( $this->exportKey( $this->newKey( array( 'private_key_bits' => 2048 ) ), 'secret' ) );
+        $this->assertKeyFails( 'ezcMailException', $file, 'wrong-pass-phrase', 'wrong-pass-phrase' );
+        $this->assertKeyFails( 'ezcMailException', $file, 'wrong-pass-phrase', 'secret' );
+    }
+
+    public function testEncryptedKeyWithEmptyPassphrase()
+    {
+        $file = $this->tempFile( $this->exportKey( $this->newKey( array( 'private_key_bits' => 2048 ) ), 'secret' ) );
+        $this->assertKeyFails( 'ezcMailException', $file, '', 'secret' );
+    }
+
+    public function testEncryptedKeyWithRightPassphraseSigns()
+    {
+        $key = $this->newKey( array( 'private_key_bits' => 2048 ) );
+        $details = openssl_pkey_get_details( $key );
+        $file = $this->tempFile( $this->exportKey( $key, 'secret' ) );
+        $signer = $this->signer( array( 'privateKeyFile' => $file, 'passphrase' => 'secret' ) );
+        $body = "Hello.\r\n";
+        $sig = $signer->signatureHeader( $this->headers(), $body );
+        $v = new ezcMailDkimTestVerifier();
+        $this->assertTrue( $v->verify( $this->message( $sig, $this->headers(), $body ), $details['key'] ), $v->error );
+    }
+
+    public function testKeyUnder1024BitsIsRejected()
+    {
+        $file = $this->tempFile( $this->exportKey( $this->newKey( array( 'private_key_bits' => 768, 'private_key_type' => OPENSSL_KEYTYPE_RSA ) ) ) );
+        $message = $this->assertKeyFails( 'ezcMailException', $file );
+        $this->assertStringContainsString( '768', $message );
+        $this->assertStringContainsString( 'bits', $message );
+    }
+
+    public function testNonRsaKeyIsRejected()
+    {
+        $key = $this->newKey( array( 'private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1' ) );
+        $file = $this->tempFile( $this->exportKey( $key ) );
+        $message = $this->assertKeyFails( 'ezcMailException', $file );
+        $this->assertStringContainsString( 'RSA', $message );
+    }
+
+    protected function tearDownTempFiles()
+    {
+        foreach ( $this->tempFiles as $file )
+        {
+            if ( file_exists( $file ) )
+            {
+                @chmod( $file, 0600 );
+                unlink( $file );
+            }
+        }
+        $this->tempFiles = array();
     }
 }
