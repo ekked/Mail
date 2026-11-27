@@ -76,7 +76,7 @@ class ezcMailHeadersHolder implements ArrayAccess
     #[\ReturnTypeWillChange]
     public function offsetExists( $key )
     {
-        return array_key_exists( strtolower( $key ), $this->lookup );
+        return array_key_exists( strtolower( (string) $key ), $this->lookup );
     }
 
     /**
@@ -88,7 +88,7 @@ class ezcMailHeadersHolder implements ArrayAccess
     #[\ReturnTypeWillChange]
     public function offsetGet( $key )
     {
-        $key = strtolower( $key );
+        $key = strtolower( (string) $key );
         if ( !array_key_exists( $key, $this->lookup ) )
         {
             return null;
@@ -108,6 +108,7 @@ class ezcMailHeadersHolder implements ArrayAccess
     #[\ReturnTypeWillChange]
     public function offsetSet( $key, $value )
     {
+        $key = (string) $key;
         $lowerKey = strtolower( $key );
         if ( !array_key_exists( $lowerKey, $this->lookup ) )
         {
@@ -139,7 +140,7 @@ class ezcMailHeadersHolder implements ArrayAccess
     #[\ReturnTypeWillChange]
     public function offsetUnset( $key )
     {
-        $key = strtolower( $key );
+        $key = strtolower( (string) $key );
         if ( array_key_exists( $key, $this->lookup ) )
         {
             unset( $this->map[$this->lookup[$key]] );
