@@ -128,9 +128,16 @@
  *
  * @todo ignore messages of a certain size?
  * @todo // support for signing?
- * @todo listUniqueIdentifiers(): add UIVALIDITY value to UID (like in POP3).
- *       (if necessary).
  *
+ * @property-read int|null $uidValidity
+ *           UIDVALIDITY of the selected mailbox, null if none is selected or
+ *           the server did not announce it.
+ * @property-read int|null $uidNext
+ *           UIDNEXT of the selected mailbox, null if none is selected or the
+ *           server did not announce it.
+ * @property-read int|null $messageCount
+ *           Number of messages (EXISTS) of the selected mailbox, null if none
+ *           is selected or the server did not announce it.
  * @property ezcMailImapTransportOptions $options
  *           Holds the options you can set to the IMAP transport.
  *
@@ -329,6 +336,27 @@ class ezcMailImapTransport
     protected $selectedMailbox = null;
 
     /**
+     * UIDVALIDITY announced when the current mailbox was selected.
+     *
+     * @var int|null
+     */
+    protected $uidValidity = null;
+
+    /**
+     * UIDNEXT announced when the current mailbox was selected.
+     *
+     * @var int|null
+     */
+    protected $uidNext = null;
+
+    /**
+     * Number of messages announced when the current mailbox was selected.
+     *
+     * @var int|null
+     */
+    protected $messageCount = null;
+
+    /**
      * Holds the connection to the IMAP server.
      *
      * @var ezcMailTransportConnection
@@ -488,6 +516,15 @@ class ezcMailImapTransport
             case 'options':
                 return $this->options;
 
+            case 'uidValidity':
+                return $this->uidValidity;
+
+            case 'uidNext':
+                return $this->uidNext;
+
+            case 'messageCount':
+                return $this->messageCount;
+
             default:
                 throw new ezcBasePropertyNotFoundException( $name );
         }
@@ -506,6 +543,11 @@ class ezcMailImapTransport
         {
             case 'options':
                 return true;
+
+            case 'uidValidity':
+            case 'uidNext':
+            case 'messageCount':
+                return isset( $this->$name );
 
             default:
                 return false;
@@ -526,6 +568,7 @@ class ezcMailImapTransport
             $this->getResponse( $tag );
             $this->state = self::STATE_LOGOUT;
             $this->selectedMailbox = null;
+            $this->resetSelectionValues();
 
             $this->connection->close();
             $this->connection = null;
@@ -839,13 +882,45 @@ class ezcMailImapTransport
             $state = self::STATE_SELECTED_READONLY;
         }
 
+        // The untagged lines of the response carry UIDVALIDITY, UIDNEXT and
+        // the message count; read them up to the tagged line.
+        $this->resetSelectionValues();
+        $uidValidity = null;
+        $uidNext = null;
+        $messageCount = null;
+        $response = $this->connection->getLine();
+        while ( strpos( $response, $tag ) === false )
+        {
+            if ( strpos( $response, ' BAD ' ) !== false ||
+                 strpos( $response, ' NO ' ) !== false )
+            {
+                break;
+            }
+            if ( preg_match( '/\[UIDVALIDITY (\d+)\]/i', $response, $matches ) )
+            {
+                $uidValidity = (int) $matches[1];
+            }
+            elseif ( preg_match( '/\[UIDNEXT (\d+)\]/i', $response, $matches ) )
+            {
+                $uidNext = (int) $matches[1];
+            }
+            elseif ( preg_match( '/^\* (\d+) EXISTS/i', $response, $matches ) )
+            {
+                $messageCount = (int) $matches[1];
+            }
+            $response = $this->connection->getLine();
+        }
+
         // if the selecting of the mailbox fails (with "NO" or "BAD" response
         // from the server), $state reverts to STATE_AUTHENTICATED
-        $response = trim( $this->getResponse( $tag ) );
+        $response = trim( $response );
         if ( $this->responseType( $response ) == self::RESPONSE_OK )
         {
             $this->state = $state;
             $this->selectedMailbox = $mailbox;
+            $this->uidValidity = $uidValidity;
+            $this->uidNext = $uidNext;
+            $this->messageCount = $messageCount;
         }
         else
         {
@@ -1487,8 +1562,6 @@ class ezcMailImapTransport
      * Before calling this method, a connection to the IMAP server must be
      * established and a user must be authenticated successfully, and a mailbox
      * must be selected.
-     *
-     * @todo add UIVALIDITY value to UID (like in POP3) (if necessary).
      *
      * @throws ezcMailTransportException
      *         if a mailbox is not selected
@@ -2784,6 +2857,16 @@ class ezcMailImapTransport
             $response = $this->connection->getLine();
         }
         return $response;
+    }
+
+    /**
+     * Forgets UIDVALIDITY, UIDNEXT and the message count of the selection.
+     */
+    protected function resetSelectionValues()
+    {
+        $this->uidValidity = null;
+        $this->uidNext = null;
+        $this->messageCount = null;
     }
 
     /**
