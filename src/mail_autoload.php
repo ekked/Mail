@@ -57,6 +57,7 @@ return array(
     'ezcMailFileSet'                    => 'Mail/transports/file/file_set.php',
     'ezcMailHeaderFolder'               => 'Mail/internal/header_folder.php',
     'ezcMailHeadersHolder'              => 'Mail/parser/headers_holder.php',
+    'ezcMailImapMailboxName'            => 'Mail/transports/imap/imap_mailbox_name.php',
     'ezcMailImapSet'                    => 'Mail/transports/imap/imap_set.php',
     'ezcMailImapSetOptions'             => 'Mail/options/imap_set_options.php',
     'ezcMailImapTransport'              => 'Mail/transports/imap/imap_transport.php',
