@@ -180,26 +180,10 @@ class ezcMailFeedbackReport extends ezcMailPart
         }
         foreach ( (array) $this->fields['Original-Rcpt-To'] as $value )
         {
-            $result[] = $this->stripAddressType( $value );
+            $decoded = ezcMailDeliveryStatus::decodeRecipient( $value );
+            $result[] = $decoded['address'];
         }
         return $result;
-    }
-
-    /**
-     * Returns $value without a leading "type;" prefix, trimmed.
-     *
-     * @param string $value
-     * @return string
-     */
-    private function stripAddressType( $value )
-    {
-        $value = trim( (string) $value );
-        $pos = strpos( $value, ';' );
-        if ( $pos !== false )
-        {
-            $value = trim( substr( $value, $pos + 1 ) );
-        }
-        return $value;
     }
 }
 ?>
