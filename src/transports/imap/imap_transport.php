@@ -757,7 +757,7 @@ class ezcMailImapTransport
 
         $result = array();
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} LIST \"{$reference}\" \"{$mailbox}\"" );
+        $this->connection->sendData( "{$tag} LIST " . ezcMailImapMailboxName::quote( $reference ) . " " . ezcMailImapMailboxName::quote( $mailbox ) );
         $response = trim( $this->connection->getLine() );
         while ( strpos( $response, '* LIST (' ) !== false )
         {
@@ -766,8 +766,11 @@ class ezcMailImapTransport
             {
                 $response = substr( $response, strpos( $response, "\" " ) + 2 );
                 $response = trim( $response );
-                $response = trim( $response, "\"" );
-                $result[] = $response;
+                if ( strlen( $response ) > 1 && $response[0] === '"' && substr( $response, -1 ) === '"' )
+                {
+                    $response = substr( $response, 1, -1 );
+                }
+                $result[] = ezcMailImapMailboxName::decode( str_replace( array( '\\"', '\\\\' ), array( '"', '\\' ), $response ) );
 
             }
             $response = $this->connection->getLine();
@@ -881,12 +884,12 @@ class ezcMailImapTransport
         // or STATE_SELECTED_READONLY, depending on the $readOnly parameter
         if ( $readOnly !== true )
         {
-            $this->connection->sendData( "{$tag} SELECT \"{$mailbox}\"" );
+            $this->connection->sendData( "{$tag} SELECT " . ezcMailImapMailboxName::quote( $mailbox ) );
             $state = self::STATE_SELECTED;
         }
         else
         {
-            $this->connection->sendData( "{$tag} EXAMINE \"{$mailbox}\"" );
+            $this->connection->sendData( "{$tag} EXAMINE " . ezcMailImapMailboxName::quote( $mailbox ) );
             $state = self::STATE_SELECTED_READONLY;
         }
 
@@ -962,7 +965,7 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} CREATE \"{$mailbox}\"" );
+        $this->connection->sendData( "{$tag} CREATE " . ezcMailImapMailboxName::quote( $mailbox ) );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
@@ -1002,7 +1005,7 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} RENAME \"{$mailbox}\" \"{$newName}\"" );
+        $this->connection->sendData( "{$tag} RENAME " . ezcMailImapMailboxName::quote( $mailbox ) . " " . ezcMailImapMailboxName::quote( $newName ) );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
@@ -1041,7 +1044,7 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} DELETE \"{$mailbox}\"" );
+        $this->connection->sendData( "{$tag} DELETE " . ezcMailImapMailboxName::quote( $mailbox ) );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
@@ -1102,7 +1105,7 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} {$uid}COPY {$messages} \"{$destination}\"" );
+        $this->connection->sendData( "{$tag} {$uid}COPY {$messages} " . ezcMailImapMailboxName::quote( $destination ) );
 
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
@@ -1162,7 +1165,7 @@ class ezcMailImapTransport
         if ( $this->serverSupports( 'MOVE' ) )
         {
             $tag = $this->getNextTag();
-            $this->connection->sendData( "{$tag} {$uid}MOVE {$messages} \"{$destination}\"" );
+            $this->connection->sendData( "{$tag} {$uid}MOVE {$messages} " . ezcMailImapMailboxName::quote( $destination ) );
 
             $response = trim( $this->getResponse( $tag ) );
             if ( $this->responseType( $response ) != self::RESPONSE_OK )
@@ -2794,11 +2797,11 @@ class ezcMailImapTransport
                 $flags[$i] = '\\' . $this->normalizeFlag( $flags[$i] );
             }
             $flagList = implode( ' ', $flags );
-            $command = "{$tag} APPEND \"{$mailbox}\" ({$flagList}) {{$mailSize}}";
+            $command = "{$tag} APPEND " . ezcMailImapMailboxName::quote( $mailbox ) . " ({$flagList}) {{$mailSize}}";
         }
         else
         {
-            $command = "{$tag} APPEND \"{$mailbox}\" {{$mailSize}}";
+            $command = "{$tag} APPEND " . ezcMailImapMailboxName::quote( $mailbox ) . " {{$mailSize}}";
         }
 
         $this->connection->sendData( $command );

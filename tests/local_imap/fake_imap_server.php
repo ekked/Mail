@@ -58,6 +58,7 @@ class ezcMailFakeImapSession
     private $log = array();
     private $user = null;
     private $selected = null;
+    private $literal = null;
     private $readOnly = false;
     private $client;
     private $sequence;
@@ -129,7 +130,17 @@ class ezcMailFakeImapSession
         $buffer = '';
         while ( true )
         {
-            while ( ( $pos = strpos( $buffer, "\r\n" ) ) !== false )
+            while ( $this->literal !== null )
+            {
+                $need = $this->literal['size'] + 2;
+                if ( strlen( $buffer ) < $need )
+                {
+                    break;
+                }
+                $this->finishAppend( substr( $buffer, 0, $this->literal['size'] ) );
+                $buffer = substr( $buffer, $need );
+            }
+            while ( $this->literal === null && ( $pos = strpos( $buffer, "\r\n" ) ) !== false )
             {
                 $line = substr( $buffer, 0, $pos );
                 $buffer = substr( $buffer, $pos + 2 );
@@ -214,7 +225,7 @@ class ezcMailFakeImapSession
     private function dispatchAuthenticated( $tag, $command, $uid, array $args )
     {
         $known = array( 'LIST', 'SELECT', 'EXAMINE', 'CREATE', 'DELETE', 'RENAME', 'SEARCH', 'FETCH', 'STORE',
-                        'COPY', 'MOVE', 'EXPUNGE' );
+                        'COPY', 'MOVE', 'EXPUNGE', 'APPEND' );
         if ( !in_array( $command, $known, true ) || ( $uid && !in_array( $command, array( 'SEARCH', 'FETCH', 'STORE', 'COPY', 'MOVE', 'EXPUNGE' ), true ) ) )
         {
             if ( count( $this->sequence ) > 0 )
@@ -276,7 +287,7 @@ class ezcMailFakeImapSession
         {
             if ( preg_match( $regex, $name ) )
             {
-                $this->send( "* LIST (\\HasNoChildren) \"/\" \"{$name}\"" );
+                $this->send( "* LIST (\\HasNoChildren) \"/\" " . $this->quoteName( $name ) );
             }
         }
         $this->send( "{$tag} OK LIST completed" );
@@ -351,6 +362,52 @@ class ezcMailFakeImapSession
             $this->selected = $to;
         }
         $this->send( "{$tag} OK RENAME completed" );
+    }
+
+    private function cmdAppend( $tag, $uid, array $args )
+    {
+        $name = isset( $args[0] ) ? $this->decodeName( $args[0] ) : '';
+        $last = end( $args );
+        if ( !isset( $this->mailboxes[$name] ) )
+        {
+            $this->send( "{$tag} NO [TRYCREATE] Mailbox does not exist" );
+            return;
+        }
+        if ( !preg_match( '/^\{(\d+)\}$/', (string) $last, $m ) )
+        {
+            $this->send( "{$tag} BAD Literal expected" );
+            return;
+        }
+        $flags = ( count( $args ) > 2 && $args[1][0] === '(' ) ? preg_split( '/\s+/', trim( $args[1], '()' ), -1, PREG_SPLIT_NO_EMPTY ) : array();
+        $this->literal = array( 'tag' => $tag, 'size' => (int) $m[1], 'mailbox' => $name, 'flags' => $flags );
+        $this->send( '+ Ready for literal data' );
+    }
+
+    private function finishAppend( $raw )
+    {
+        $l = $this->literal;
+        $this->literal = null;
+        $box = &$this->mailboxes[$l['mailbox']];
+        $uid = $box['uidnext']++;
+        $box['messages'][] = array( 'uid' => $uid, 'flags' => $l['flags'], 'raw' => $raw );
+        $this->send( "{$l['tag']} OK [APPENDUID {$box['uidvalidity']} {$uid}] APPEND completed" );
+    }
+
+    /**
+     * Encodes a UTF-8 mailbox name for a LIST answer: modified UTF-7, then
+     * quoted with backslash and double quote escaped.
+     */
+    private function quoteName( $name )
+    {
+        $wire = preg_replace_callback( '/&|[^\x20-\x7e]+/u', function ( $m )
+        {
+            if ( $m[0] === '&' )
+            {
+                return '&-';
+            }
+            return '&' . rtrim( strtr( base64_encode( mb_convert_encoding( $m[0], 'UTF-16BE', 'UTF-8' ) ), '/', ',' ), '=' ) . '-';
+        }, $name );
+        return '"' . addcslashes( $wire, '"\\' ) . '"';
     }
 
     private function cmdSearch( $tag, $uid, array $args )
