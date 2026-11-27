@@ -500,6 +500,30 @@ using an SSL connection.
 .. include:: tutorial/tutorial_imap_ssl.php
    :literal:
 
+Using STARTTLS and verifying the server with POP3 and IMAP
+----------------------------------------------------------
+
+Besides implicit SSL, the POP3 and IMAP transports can connect on the plain
+port and upgrade the connection before anything secret is sent: STLS for POP3,
+STARTTLS for IMAP. Set the option $startTls to true. If the server refuses the
+upgrade, the transport throws an exception and never sends the credentials.
+For IMAP, the transport also refuses to send LOGIN over a connection on which
+the server announces LOGINDISABLED, and it reads the capabilities again after
+the upgrade, because those announced before it cannot be trusted.
+
+The option $connectionOptions takes a PHP stream context array, for example
+the 'ssl' keys 'cafile', 'peer_name' or 'crypto_method'. It applies to the
+implicit SSL connection as well as to the STARTTLS upgrade. Without it, PHP's
+defaults apply, which verify the server's certificate and host name.
+
+The options $ssl and $startTls exclude each other: setting both throws an
+ezcBaseValueException. The SMTP transport has its own options (see
+ezcMailSmtpTransportOptions); its STARTTLS upgrade ignores the 'crypto_method'
+key of $connectionOptions.
+
+.. include:: tutorial/tutorial_imap_starttls.php
+   :literal:
+
 Retrieving mail from mbox files
 -------------------------------
 
