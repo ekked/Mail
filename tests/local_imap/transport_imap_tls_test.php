@@ -174,11 +174,12 @@ class ezcMailTransportImapTlsTest extends ezcMailTransportImapLocalTestCase
     public function testCapabilityIgnoresOtherUntaggedLines()
     {
         $server = $this->startServer( $this->mailboxConfig( array(
-            'sequence' => array( '* OK [ALERT] hello', '* CAPABILITY IMAP4rev1 LOGINDISABLED', '{tag} OK CAPABILITY completed' ),
+            'capability_reply' => array( '* OK [ALERT] hello', '* CAPABILITY IMAP4rev1', '* CAPABILITY LOGINDISABLED', '{tag} OK CAPABILITY completed' ),
             'capabilities' => 'IMAP4rev1 LOGINDISABLED'
         ) ) );
         $imap = $this->createTransport( $server );
         $this->assertTrue( $imap->serverSupports( 'LOGINDISABLED' ) );
+        $this->assertTrue( $imap->serverSupports( 'IMAP4rev1' ) );
     }
 
     public function testXoauth2IsNotAffectedByLoginDisabled()

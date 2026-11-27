@@ -52,6 +52,8 @@
  *                  'refuse' (answer NO to STARTTLS)
  *  - cert:         path of a PEM file with certificate and key, used by the
  *                  TLS modes
+ *  - capability_reply: array of raw reply lines sent for CAPABILITY instead of
+ *                  the default ("{tag}" is replaced by the command tag)
  *  - capabilities_plain: the capability string announced before a STARTTLS
  *                  upgrade (default: the value of "capabilities")
  *
@@ -249,6 +251,14 @@ class ezcMailFakeImapSession
         switch ( $command )
         {
             case 'CAPABILITY':
+                if ( isset( $this->config['capability_reply'] ) )
+                {
+                    foreach ( $this->config['capability_reply'] as $line )
+                    {
+                        $this->send( str_replace( '{tag}', $tag, $line ) );
+                    }
+                    break;
+                }
                 $this->send( "* CAPABILITY {$this->capabilities}" );
                 $this->send( "{$tag} OK CAPABILITY completed" );
                 break;
