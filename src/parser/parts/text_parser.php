@@ -122,7 +122,7 @@ class ezcMailTextParser extends ezcMailPartParser
             }
         }
 
-        $this->text = ezcMailCharsetConverter::convertToUTF8( $this->text, $charset );
+        $this->text = (string) ezcMailCharsetConverter::convertToUTF8( $this->text, $charset );
 
         $part = new ezcMailText( $this->text, 'utf-8', ezcMail::EIGHT_BIT, $charset );
         $part->subType = $this->subType;
