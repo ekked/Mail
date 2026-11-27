@@ -91,6 +91,18 @@ class ezcMailTransportImapMailboxNameTest extends ezcMailTransportImapLocalTestC
         $this->assertContains( 'LIST "" "*"', $server->commands() );
     }
 
+    public function testListingWithNilDelimiterAndEscapes()
+    {
+        $config = $this->mailboxConfig( array( 'delimiter' => 'NIL' ) );
+        $config['mailboxes']['a\\b "c" d'] = $this->box();
+        list( $server, $imap ) = $this->login( $config );
+
+        $list = $imap->listMailboxes( '', '*' );
+
+        $this->assertContains( 'INBOX', $list );
+        $this->assertContains( 'a\\b "c" d', $list );
+    }
+
     public function testCopyMoveAndAppendToNonAsciiMailbox()
     {
         $config = $this->mailboxConfig();

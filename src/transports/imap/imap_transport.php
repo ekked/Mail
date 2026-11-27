@@ -762,16 +762,15 @@ class ezcMailImapTransport
         while ( strpos( $response, '* LIST (' ) !== false )
         {
             // only consider the selectable mailboxes
-            if ( strpos( $response, "\\Noselect" ) === false )
+            if ( strpos( $response, "\\Noselect" ) === false &&
+                 preg_match( '/^\* LIST \(.*?\)\s+(?:NIL|"(?:[^"\\\\]|\\\\.)*")\s+(.+)$/', $response, $matches ) )
             {
-                $response = substr( $response, strpos( $response, "\" " ) + 2 );
-                $response = trim( $response );
-                if ( strlen( $response ) > 1 && $response[0] === '"' && substr( $response, -1 ) === '"' )
+                $name = trim( $matches[1] );
+                if ( strlen( $name ) > 1 && $name[0] === '"' && substr( $name, -1 ) === '"' )
                 {
-                    $response = substr( $response, 1, -1 );
+                    $name = preg_replace( '/\\\\(["\\\\])/', '$1', substr( $name, 1, -1 ) );
                 }
-                $result[] = ezcMailImapMailboxName::decode( str_replace( array( '\\"', '\\\\' ), array( '"', '\\' ), $response ) );
-
+                $result[] = ezcMailImapMailboxName::decode( $name );
             }
             $response = $this->connection->getLine();
         }

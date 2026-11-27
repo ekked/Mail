@@ -287,7 +287,7 @@ class ezcMailFakeImapSession
         {
             if ( preg_match( $regex, $name ) )
             {
-                $this->send( "* LIST (\\HasNoChildren) \"/\" " . $this->quoteName( $name ) );
+                $this->send( "* LIST (\\HasNoChildren) " . ( isset( $this->config['delimiter'] ) ? $this->config['delimiter'] : '"/"' ) . " " . $this->quoteName( $name ) );
             }
         }
         $this->send( "{$tag} OK LIST completed" );
