@@ -143,7 +143,10 @@ class ezcMailDeliveryStatus extends ezcMailPart
      */
     public function generateHeaders()
     {
-        $this->setHeader( "Content-Type", "message/delivery-status" );
+        if ( $this->getHeader( "Content-Type" ) === '' )
+        {
+            $this->setHeader( "Content-Type", "message/delivery-status" );
+        }
         return parent::generateHeaders();
     }
 

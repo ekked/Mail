@@ -240,6 +240,22 @@ abstract class ezcMailPartParser
                         $bodyParser = new ezcMailDeliveryStatusParser( $headers );
                         break;
 
+                    case "feedback-report":
+                        $bodyParser = new ezcMailFeedbackReportParser( $headers );
+                        break;
+
+                    case "global-delivery-status":
+                        $bodyParser = new ezcMailDeliveryStatusParser( $headers );
+                        break;
+
+                    case "global":
+                        $bodyParser = new ezcMailRfc822DigestParser( $headers );
+                        break;
+
+                    case "global-headers":
+                        $bodyParser = new ezcMailTextParser( $subType, $headers );
+                        break;
+
                     default:
                         $bodyParser = new ezcMailFileParser( $mainType, $subType, $headers );
                         break;

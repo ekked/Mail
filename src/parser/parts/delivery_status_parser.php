@@ -179,6 +179,8 @@ class ezcMailDeliveryStatusParser extends ezcMailPartParser
     public function finish()
     {
         $this->part->size = $this->size;
+        $this->part->setHeaders( $this->headers->getCaseSensitiveArray() );
+        ezcMailPartParser::parsePartHeaders( $this->headers, $this->part );
         return $this->part;
     }
 }

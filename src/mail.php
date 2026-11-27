@@ -545,6 +545,7 @@ class ezcMail extends ezcMailPart
             case 'ezcMailVirtualFile':
             case 'ezcMailStreamFile':
             case 'ezcMailDeliveryStatus':
+            case 'ezcMailFeedbackReport':
                 if ( empty( $context->filter ) || in_array( $className, $context->filter ) )
                 {
                     call_user_func( $context->callbackFunction, $context, $mail );
