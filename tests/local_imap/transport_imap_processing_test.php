@@ -385,4 +385,59 @@ class ezcMailTransportImapProcessingTest extends ezcMailTransportImapLocalTestCa
         $this->expectException( ezcMailTransportException::class );
         $imap->fetchSinceUid( 5 );
     }
+
+    public function testMoveAndCopyRejectInvalidMessageSets()
+    {
+        $server = $this->startServer( $this->moveConfig( 'IMAP4rev1 MOVE' ) );
+        $imap = $this->createTransport( $server, array( 'uidReferencing' => true ) );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        foreach ( array( "4\r\nA1 DELETE INBOX", '4 5', "4\n", '', 'abc', null ) as $set )
+        {
+            foreach ( array( 'moveMessages', 'copyMessages' ) as $method )
+            {
+                try
+                {
+                    $imap->$method( $set, 'Archive' );
+                    $this->fail( "{$method} accepted an invalid message set" );
+                }
+                catch ( ezcBaseValueException $e )
+                {
+                }
+            }
+        }
+        $imap->disconnect();
+
+        $this->assertSame( array(), $this->commandsContaining( $server, 'MOVE' ) );
+        $this->assertSame( array(), $this->commandsContaining( $server, 'COPY' ) );
+        $this->assertSame( array(), $this->commandsContaining( $server, 'DELETE' ) );
+    }
+
+    public function testSelectReadsPastUntaggedLinesContainingNo()
+    {
+        $config = $this->mailboxConfig();
+        $config['selectLines'] = array( '* OK [ALERT] System NO longer in maintenance' );
+        $server = $this->startServer( $config );
+        $imap = $this->createTransport( $server );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        $this->assertSame( 1700000000, $imap->uidValidity );
+        // the tagged line was consumed: the next command gets its own answer
+        $this->assertSame( 2, count( $imap->listMessages() ) );
+        $imap->disconnect();
+    }
+
+    public function testCapabilitiesAreRequestedAgainAfterAuthentication()
+    {
+        $server = $this->startServer( $this->moveConfig( 'IMAP4rev1' ) );
+        $imap = $this->createTransport( $server );
+        $this->assertFalse( $imap->serverSupports( 'MOVE' ) );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $this->assertFalse( $imap->serverSupports( 'MOVE' ) );
+        $imap->disconnect();
+
+        $this->assertCount( 2, $this->commandsContaining( $server, 'CAPABILITY' ) );
+    }
 }

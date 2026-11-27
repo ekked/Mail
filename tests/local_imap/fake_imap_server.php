@@ -40,6 +40,7 @@
  * Config keys:
  *  - greeting:     the greeting line (default "* OK fake IMAP ready")
  *  - capabilities: the capability string (default "IMAP4rev1 UIDPLUS MOVE")
+ *  - selectLines: extra untagged lines sent in response to SELECT/EXAMINE
  *  - users:        array( user => password ) accepted by LOGIN
  *  - mailboxes:    array( name => array( 'uidvalidity' => int, 'uidnext' => int,
  *                  'messages' => array( array( 'uid' => int, 'flags' => array,
@@ -306,6 +307,10 @@ class ezcMailFakeImapSession
         $this->readOnly = $readOnly;
         $mailbox = $this->mailboxes[$name];
         $this->send( '* FLAGS (\Answered \Flagged \Deleted \Seen \Draft)' );
+        foreach ( isset( $this->config['selectLines'] ) ? $this->config['selectLines'] : array() as $line )
+        {
+            $this->send( $line );
+        }
         $this->send( '* ' . count( $mailbox['messages'] ) . ' EXISTS' );
         $this->send( '* 0 RECENT' );
         $this->send( "* OK [UIDVALIDITY {$mailbox['uidvalidity']}] UIDs valid" );

@@ -685,6 +685,8 @@ class ezcMailImapTransport
         {
             $this->state = self::STATE_AUTHENTICATED;
             $this->selectedMailbox = null;
+            // capabilities may differ before and after authentication
+            $this->capabilities = null;
         }
         return true;
     }
@@ -899,13 +901,8 @@ class ezcMailImapTransport
         $uidNext = null;
         $messageCount = null;
         $response = $this->connection->getLine();
-        while ( strpos( $response, $tag ) === false )
+        while ( $response !== false && $response !== null && strpos( $response, $tag . ' ' ) !== 0 )
         {
-            if ( strpos( $response, ' BAD ' ) !== false ||
-                 strpos( $response, ' NO ' ) !== false )
-            {
-                break;
-            }
             if ( preg_match( '/\[UIDVALIDITY (\d+)\]/i', $response, $matches ) )
             {
                 $uidValidity = (int) $matches[1];
@@ -923,7 +920,7 @@ class ezcMailImapTransport
 
         // if the selecting of the mailbox fails (with "NO" or "BAD" response
         // from the server), $state reverts to STATE_AUTHENTICATED
-        $response = trim( $response );
+        $response = trim( (string) $response );
         if ( $this->responseType( $response ) == self::RESPONSE_OK )
         {
             $this->state = $state;
@@ -1095,6 +1092,7 @@ class ezcMailImapTransport
      */
     public function copyMessages( $messages, $destination )
     {
+        $this->assertMessageSet( $messages );
         $uid = ( $this->options->uidReferencing ) ? self::UID : self::NO_UID;
 
         if ( $this->state != self::STATE_SELECTED &&
@@ -1154,6 +1152,7 @@ class ezcMailImapTransport
      */
     public function moveMessages( $messages, $destination )
     {
+        $this->assertMessageSet( $messages );
         if ( $this->state != self::STATE_SELECTED )
         {
             throw new ezcMailTransportException( "Can't call moveMessages() on the IMAP transport when a mailbox is not selected read-write." );
@@ -3028,6 +3027,21 @@ class ezcMailImapTransport
             $response = $this->connection->getLine();
         }
         return $response;
+    }
+
+    /**
+     * Throws if $messages is not a message set ("4", "4,7", "4:7", "4:*").
+     *
+     * @throws ezcBaseValueException
+     * @param mixed $messages
+     */
+    protected function assertMessageSet( $messages )
+    {
+        if ( !is_string( $messages ) && !is_int( $messages ) ||
+             !preg_match( '/^(\d+|\*)(:(\d+|\*))?(,(\d+|\*)(:(\d+|\*))?)*$/D', (string) $messages ) )
+        {
+            throw new ezcBaseValueException( 'messages', $messages, 'message set string' );
+        }
     }
 
     /**
