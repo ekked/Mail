@@ -251,4 +251,138 @@ class ezcMailTransportImapProcessingTest extends ezcMailTransportImapLocalTestCa
         $this->expectException( ezcMailTransportException::class );
         $imap->moveMessages( '1', 'Archive' );
     }
+
+    protected function threeMessageConfig( $capabilities = 'IMAP4rev1 UIDPLUS MOVE' )
+    {
+        $config = $this->mailboxConfig( array( 'capabilities' => $capabilities ) );
+        $config['mailboxes']['INBOX']['uidnext'] = 10;
+        $config['mailboxes']['INBOX']['messages'] = array(
+            array( 'uid' => 5, 'flags' => array(), 'raw' => $this->rawMessage( 'Five', 'Body five' ) ),
+            array( 'uid' => 7, 'flags' => array(), 'raw' => $this->rawMessage( 'Seven', 'Body seven' ) ),
+            array( 'uid' => 9, 'flags' => array(), 'raw' => $this->rawMessage( 'Nine', 'Body nine' ) )
+        );
+        return $config;
+    }
+
+    protected function twoDeletedConfig( $capabilities )
+    {
+        $config = $this->mailboxConfig( array( 'capabilities' => $capabilities ) );
+        foreach ( $config['mailboxes']['INBOX']['messages'] as $i => $m )
+        {
+            $config['mailboxes']['INBOX']['messages'][$i]['flags'] = array( '\Deleted' );
+        }
+        return $config;
+    }
+
+    public function testUidExpungeWithUidPlusRemovesOnlyGivenUids()
+    {
+        $server = $this->startServer( $this->twoDeletedConfig( 'IMAP4rev1 UIDPLUS' ) );
+        $imap = $this->createTransport( $server );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        $imap->expunge( '4' );
+        $imap->disconnect();
+
+        $this->assertSame( array( 'UID EXPUNGE 4' ), $this->commandsContaining( $server, 'EXPUNGE' ) );
+        $state = $server->state();
+        $messages = $state['mailboxes']['INBOX']['messages'];
+        $this->assertSame( array( 7 ), array_column( $messages, 'uid' ) );
+        $this->assertSame( array( '\Deleted' ), $messages[0]['flags'] );
+    }
+
+    public function testExpungeOfUidSetWithoutUidPlusSendsPlainExpunge()
+    {
+        $server = $this->startServer( $this->twoDeletedConfig( 'IMAP4rev1' ) );
+        $imap = $this->createTransport( $server );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        $imap->expunge( '4:7' );
+        $imap->disconnect();
+
+        $this->assertSame( array( 'EXPUNGE' ), $this->commandsContaining( $server, 'EXPUNGE' ) );
+        $state = $server->state();
+        $this->assertSame( array(), $state['mailboxes']['INBOX']['messages'] );
+    }
+
+    public function testExpungeWithoutArgumentIsUnchanged()
+    {
+        $server = $this->startServer( $this->twoDeletedConfig( 'IMAP4rev1 UIDPLUS' ) );
+        $imap = $this->createTransport( $server );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        $imap->expunge();
+        $imap->disconnect();
+
+        $this->assertSame( array( 'EXPUNGE' ), $this->commandsContaining( $server, 'EXPUNGE' ) );
+        $state = $server->state();
+        $this->assertSame( array(), $state['mailboxes']['INBOX']['messages'] );
+    }
+
+    public function testExpungeRejectsInvalidUidSet()
+    {
+        $imap = $this->createTransport( $this->startServer( $this->twoDeletedConfig( 'IMAP4rev1 UIDPLUS' ) ) );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        $this->expectException( ezcBaseValueException::class );
+        $imap->expunge( '4; DELETE' );
+    }
+
+    public function testFetchSinceUidReturnsNewerMessagesInOrder()
+    {
+        $server = $this->startServer( $this->threeMessageConfig() );
+        $imap = $this->createTransport( $server );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        $set = $imap->fetchSinceUid( 5 );
+        $this->assertInstanceOf( 'ezcMailImapSet', $set );
+
+        $parser = new ezcMailParser();
+        $mails = $parser->parseMail( $set );
+        $this->assertCount( 2, $mails );
+        $this->assertSame( 'Seven', $mails[0]->subject );
+        $this->assertSame( 'Nine', $mails[1]->subject );
+        $imap->disconnect();
+
+        $this->assertSame( array( 'UID SEARCH UID 6:*' ), $this->commandsContaining( $server, 'SEARCH' ) );
+    }
+
+    public function testFetchSinceUidWithNothingNewIsEmpty()
+    {
+        $imap = $this->createTransport( $this->startServer( $this->threeMessageConfig() ) );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        foreach ( array( 9, 20 ) as $uid )
+        {
+            $set = $imap->fetchSinceUid( $uid );
+            $this->assertInstanceOf( 'ezcMailImapSet', $set );
+            $parser = new ezcMailParser();
+            $this->assertCount( 0, $parser->parseMail( $set ) );
+        }
+        $imap->disconnect();
+    }
+
+    public function testFetchSinceUidRejectsNegativeUid()
+    {
+        $imap = $this->createTransport( $this->startServer( $this->threeMessageConfig() ) );
+        $imap->authenticate( self::USER, self::PASSWORD );
+        $imap->selectMailbox( 'INBOX' );
+
+        $this->expectException( ezcBaseValueException::class );
+        $imap->fetchSinceUid( -1 );
+    }
+
+    public function testFetchSinceUidRequiresSelectedMailbox()
+    {
+        $imap = $this->createTransport( $this->startServer( $this->threeMessageConfig() ) );
+        $imap->authenticate( self::USER, self::PASSWORD );
+
+        $this->expectException( ezcMailTransportException::class );
+        $imap->fetchSinceUid( 5 );
+    }
 }

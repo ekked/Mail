@@ -2635,6 +2635,12 @@ class ezcMailImapTransport
      * This method permanently deletes the messages marked for deletion by
      * the method {@link delete()}.
      *
+     * If $uids is null, a plain EXPUNGE is sent. If $uids is a UID set string
+     * (for example "4,7" or "4:7") and the server supports UIDPLUS, UID EXPUNGE
+     * is sent and only the messages of that set which are flagged deleted are
+     * removed. Without UIDPLUS every message flagged deleted goes, because
+     * the server has no way to limit the command to a set.
+     *
      * Before calling this method, a connection to the IMAP server must be
      * established and a user must be authenticated successfully, and a mailbox
      * must be selected.
@@ -2642,21 +2648,103 @@ class ezcMailImapTransport
      * @throws ezcMailTransportException
      *         if a mailbox was not selected
      *         or if the server sent a negative response
+     * @throws ezcBaseValueException
+     *         if $uids is neither null nor a valid UID set string
+     * @param string $uids
      */
-    public function expunge()
+    public function expunge( $uids = null )
     {
         if ( $this->state != self::STATE_SELECTED )
         {
             throw new ezcMailTransportException( "Can not issue EXPUNGE command if a mailbox is not selected." );
         }
 
+        $command = "EXPUNGE";
+        if ( $uids !== null )
+        {
+            if ( !is_string( $uids ) || !preg_match( '/^(\d+|\*)(:(\d+|\*))?(,(\d+|\*)(:(\d+|\*))?)*$/', $uids ) )
+            {
+                throw new ezcBaseValueException( 'uids', $uids, 'UID set string' );
+            }
+            if ( $this->serverSupports( 'UIDPLUS' ) )
+            {
+                $command = "UID EXPUNGE {$uids}";
+            }
+        }
+
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} EXPUNGE" );
+        $this->connection->sendData( "{$tag} {$command}" );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
             throw new ezcMailTransportException( "EXPUNGE failed: {$response}." );
         }
+    }
+
+    /**
+     * Returns an {@link ezcMailImapSet} with the messages of the current
+     * mailbox whose UID is greater than $uid, in ascending UID order.
+     *
+     * The set always references messages by UID, regardless of the option
+     * uidReferencing.
+     *
+     * Before calling this method, a connection to the IMAP server must be
+     * established and a user must be authenticated successfully, and a mailbox
+     * must be selected.
+     *
+     * @throws ezcMailTransportException
+     *         if a mailbox is not selected
+     *         or if the server sent a negative response
+     * @throws ezcBaseValueException
+     *         if $uid is not an integer greater than or equal to 0
+     * @param int $uid
+     * @param bool $deleteFromServer
+     * @return ezcMailImapSet
+     */
+    public function fetchSinceUid( $uid, $deleteFromServer = false )
+    {
+        if ( !is_int( $uid ) || $uid < 0 )
+        {
+            throw new ezcBaseValueException( 'uid', $uid, 'int >= 0' );
+        }
+
+        if ( $this->state != self::STATE_SELECTED &&
+             $this->state != self::STATE_SELECTED_READONLY )
+        {
+            throw new ezcMailTransportException( "Can't call fetchSinceUid() on the IMAP transport when a mailbox is not selected." );
+        }
+
+        $matchingMessages = array();
+        $tag = $this->getNextTag();
+        $first = $uid + 1;
+        $this->connection->sendData( "{$tag} UID SEARCH UID {$first}:*" );
+
+        $response = $this->getResponse( '* SEARCH' );
+        if ( strpos( $response, '* SEARCH' ) !== false )
+        {
+            $ids = trim( substr( trim( $response ), 9 ) );
+            if ( $ids !== "" )
+            {
+                foreach ( preg_split( '/\s+/', $ids ) as $id )
+                {
+                    // "n:*" with n above the highest UID answers the highest UID
+                    if ( (int) $id > $uid )
+                    {
+                        $matchingMessages[] = (int) $id;
+                    }
+                }
+            }
+        }
+
+        $response = trim( $this->getResponse( $tag, $response ) );
+        if ( $this->responseType( $response ) != self::RESPONSE_OK )
+        {
+            throw new ezcMailTransportException( "The IMAP server could not search the messages since UID {$uid}: {$response}." );
+        }
+
+        sort( $matchingMessages, SORT_NUMERIC );
+
+        return new ezcMailImapSet( $this->connection, array_values( array_unique( $matchingMessages ) ), $deleteFromServer, array( 'uidReferencing' => true ) );
     }
 
     /**
