@@ -378,6 +378,9 @@ various functions and to parse the messages for use.
 The parser returns an array of ezcMail messages with parts organized according
 to the MIME structure of the mail.
 
+The fake servers in tests/local_imap and tests/local_pop3 allow the IMAP and
+POP3 transports to be tested without a real mail server.
+
 Additional usage of the IMAP transport
 --------------------------------------
 
@@ -400,6 +403,55 @@ the documentation for the ezcMailImapTransport class.
 
 .. include:: tutorial/tutorial_imap_uids.php
    :literal:
+
+Processing a mailbox over IMAP
+------------------------------
+
+After a mailbox has been selected, the transport exposes the properties
+uidValidity, uidNext and messageCount (each is null if the server did not
+report it)::
+
+    $imap = new ezcMailImapTransport( 'imap.example.com' );
+    $imap->authenticate( 'username', 'password' );
+    $imap->selectMailbox( 'Inbox' );
+
+    $validity = $imap->uidValidity;
+    $next = $imap->uidNext;
+    $count = $imap->messageCount;
+
+UIDs are only valid as long as uidValidity stays the same. Store it together
+with the last processed UID; if the value differs at the next run, the stored
+UIDs are meaningless and processing must start over.
+
+To fetch only the messages that arrived since the last run, pass the last
+processed UID to fetchSinceUid(), which returns an ezcMailImapSet that can be
+given to the parser::
+
+    $set = $imap->fetchSinceUid( $lastUid );
+    $parser = new ezcMailParser();
+    $mails = $parser->parseMail( $set );
+
+Messages are moved to another mailbox with moveMessages(). It uses the MOVE
+command if the server supports it; otherwise it copies the messages and sets
+the \Deleted flag on them. The mailbox must be selected read-write::
+
+    $imap->options->uidReferencing = true;
+    $imap->moveMessages( '4,7', 'Processed' );
+
+Use expunge() to remove messages flagged as deleted. With a UID set, UID
+EXPUNGE is sent and only the messages of that set are removed. If the server
+does not support UIDPLUS, expunge() falls back to a plain EXPUNGE, which
+removes ALL messages flagged as deleted in the mailbox, not only those of the
+set::
+
+    $imap->expunge( '4,7' );
+
+Mailbox names are passed to the transport as UTF-8. The class
+ezcMailImapMailboxName converts them to the modified UTF-7 encoding used on
+the wire, and listMailboxes() returns the names as UTF-8 again::
+
+    $imap->createMailbox( 'Entwürfe' );
+    $mailboxes = $imap->listMailboxes();
 
 Working with transport options
 ------------------------------
