@@ -55,6 +55,10 @@
  *           {@link ezcMailSmtpTransport::CONNECTION_SSL}.
  *           When trying to set this to false the connectionType option will be set to
  *           {@link ezcMailSmtpTransport::CONNECTION_PLAIN}.
+ * @property bool $startTls
+ *           This option belongs to {@link ezcMailTransportOptions}, but it is
+ *           not used in SMTP (use the connectionType option); it is not
+ *           checked against the ssl option here.
  * @property string $preferredAuthMethod
  *           Specifies which authentication method should be attempted. Default is
  *           null which means that that the transport should try to
