@@ -364,6 +364,13 @@ class ezcMailImapTransport
     protected $connection = null;
 
     /**
+     * Capabilities of the server, null until first requested.
+     *
+     * @var array(string)|null
+     */
+    protected $capabilities = null;
+
+    /**
      * Holds the string which identifies the IMAP server type.
      *
      * Used for fixing problems with Google IMAP (see issue #14360). Possible
@@ -574,6 +581,7 @@ class ezcMailImapTransport
             $this->connection = null;
             $this->state = self::STATE_NOT_CONNECTED;
         }
+        $this->capabilities = null;
     }
 
     /**
@@ -1100,6 +1108,79 @@ class ezcMailImapTransport
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
             throw new ezcMailTransportException( "The IMAP server could not copy '{$messages}' to '{$destination}': {$response}." );
+        }
+        return true;
+    }
+
+    /**
+     * Returns true if the server announces the capability $name.
+     *
+     * The capabilities are requested with {@link capability()} on first use
+     * and kept for the rest of the connection. The comparison ignores case.
+     *
+     * @throws ezcMailTransportException
+     *         if the capabilities can not be requested
+     * @param string $name
+     * @return bool
+     */
+    public function serverSupports( $name )
+    {
+        if ( $this->capabilities === null )
+        {
+            $this->capabilities = array_map( 'strtoupper', $this->capability() );
+        }
+        return in_array( strtoupper( $name ), $this->capabilities, true );
+    }
+
+    /**
+     * Moves the messages $messages to the mailbox $destination.
+     *
+     * Uses the MOVE command if the server supports it, otherwise
+     * {@link copyMessages()} followed by setting the flag \Deleted on the
+     * messages. A failing copy or move throws before anything is flagged.
+     * The messages are numbered like in the other commands (UID or sequence
+     * number, depending on the option uidReferencing).
+     *
+     * A mailbox must be selected read-write. Call {@link expunge()} to remove
+     * the flagged messages from the source mailbox if MOVE is not supported.
+     *
+     * @throws ezcMailTransportException
+     *         if no mailbox is selected read-write, or the server refuses
+     * @param string $messages Message numbers or UIDs, as a set ("4", "4,7", "4:7")
+     * @param string $destination
+     * @return bool
+     */
+    public function moveMessages( $messages, $destination )
+    {
+        if ( $this->state != self::STATE_SELECTED )
+        {
+            throw new ezcMailTransportException( "Can't call moveMessages() on the IMAP transport when a mailbox is not selected read-write." );
+        }
+
+        $uid = ( $this->options->uidReferencing ) ? self::UID : self::NO_UID;
+
+        if ( $this->serverSupports( 'MOVE' ) )
+        {
+            $tag = $this->getNextTag();
+            $this->connection->sendData( "{$tag} {$uid}MOVE {$messages} \"{$destination}\"" );
+
+            $response = trim( $this->getResponse( $tag ) );
+            if ( $this->responseType( $response ) != self::RESPONSE_OK )
+            {
+                throw new ezcMailTransportException( "The IMAP server could not move '{$messages}' to '{$destination}': {$response}." );
+            }
+            return true;
+        }
+
+        $this->copyMessages( $messages, $destination );
+
+        $tag = $this->getNextTag();
+        $this->connection->sendData( "{$tag} {$uid}STORE {$messages} +FLAGS (\\Deleted)" );
+
+        $response = trim( $this->getResponse( $tag ) );
+        if ( $this->responseType( $response ) != self::RESPONSE_OK )
+        {
+            throw new ezcMailTransportException( "The IMAP server could not flag '{$messages}' as deleted after copying them to '{$destination}': {$response}." );
         }
         return true;
     }
