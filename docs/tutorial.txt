@@ -413,6 +413,31 @@ specify options when calling the POP3 transport constructor.
 .. include:: tutorial/tutorial_pop3_options.php
    :literal:
 
+Parser limits
+-------------
+
+The mail parser protects itself against messages that are built to use up
+memory or time. Three limits can be set through the parser options before
+parsing::
+
+    $parser = new ezcMailParser();
+    $parser->options->maxPartDepth = 20;
+    $parser->options->maxPartCount = 500;
+    $parser->options->maxHeaderLength = 8192;
+
+- *maxPartDepth* (default 50, integer >= 1) is the maximum nesting depth of
+  MIME parts. A multipart or message part nested deeper than this is not
+  parsed any further, but is kept as a raw file attachment.
+- *maxPartCount* (default 2000, integer >= 1) is the maximum number of MIME
+  parts in one mail. Parts beyond this number are dropped. The body of a
+  message is not counted, only the parts inside it.
+- *maxHeaderLength* (default 65536, integer >= 1000) is the maximum length in
+  bytes of one header, including its folded continuation lines. A
+  continuation line that would make the header longer than this is dropped.
+
+A value that is not an integer, or that is below the minimum, makes the option
+throw an ezcBaseValueException.
+
 Using SSL with POP3 and IMAP
 ----------------------------
 
@@ -548,6 +573,11 @@ Parsing: iconv() notices
 If the mail that you try to parse is not encoded properly, the `iconv`_ ()
 function will throw notices (from the function convertToUTF8Iconv() in
 ezcMailCharsetConverter).
+
+If the character set named in the mail is not known to `iconv`_ (), the
+default converter does not raise a notice: it treats the text as having no
+declared character set. Text that is already valid UTF-8 is returned unchanged,
+any other text is read as windows-1252.
 
 To avoid the notices you can use your own conversion function:
 
