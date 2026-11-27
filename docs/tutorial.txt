@@ -489,6 +489,91 @@ For a list of supported mail-related RFCs, please see the `RFCs list`_.
 
 .. _RFCs list: Mail_rfcs.html
 
+Parsing delivery status notifications and feedback reports
+----------------------------------------------------------
+
+Bounce messages and abuse reports are multipart/report messages (RFC 6522).
+The parser turns their machine-readable part into an object instead of a file
+attachment:
+
+- ``message/delivery-status`` and ``message/global-delivery-status`` (RFC 6533)
+  become an ezcMailDeliveryStatus.
+- ``message/feedback-report`` (ARF, RFC 5965) becomes an
+  ezcMailFeedbackReport.
+- The returned original message, ``message/rfc822`` or ``message/global``,
+  becomes an ezcMailRfc822Digest. ``text/rfc822-headers`` and
+  ``message/global-headers`` become an ezcMailText whose subType is the part's
+  subtype (``text/rfc822-headers`` only if the option parseTextAttachmentsAsFiles
+  is false, otherwise it is a file part).
+
+The *report-type* parameter of the Content-Type header of the multipart/report
+message is stored in the *reportType* property of the ezcMailMultipartReport.
+The part classes are chosen by the Content-Type of each part, not by this
+parameter.
+
+ezcMailDeliveryStatus keeps the per-message fields in its *message* property
+and the recipients in its *recipients* property, an ArrayObject indexed from 0
+with one ezcMailHeadersHolder per recipient. Field
+values are raw: an address appears as it was sent, for example
+``rfc822; user+2Btag@example.org``. The following methods read one recipient
+(the index counts from 0) and return an empty string if the field is missing:
+
+- getRecipientAddress( $index ) returns the address of Final-Recipient, or of
+  Original-Recipient if there is no Final-Recipient, without the address type
+  prefix.
+- getRecipientAction( $index ) returns the Action in lower case, for example
+  ``failed`` or ``delayed``.
+- getRecipientStatus( $index ) returns the status code, for example
+  ``5.1.1``.
+- ezcMailDeliveryStatus::decodeRecipient( $value ) splits ``type; address``
+  and returns array( 'type' => ..., 'address' => ... ). An address of type
+  ``rfc822`` is decoded as xtext (RFC 3461): ``+2B`` becomes ``+``, and
+  escapes that would produce control characters are left undecoded. An
+  address of type ``utf-8`` has its ``\x{H..H}`` escapes (RFC 6533) replaced by
+  the characters. A literal plus sign in an address, for example
+  ``user+tag@example.org``, is kept.
+
+ezcMailFeedbackReport keeps the fields of the report in its *fields* property.
+A field that occurs more than once, such as Original-Rcpt-To or Reported-URI,
+is stored as an array in order of appearance; a field that occurs once is
+stored as a string. getFeedbackType() returns the Feedback-Type in lower case
+(``abuse``, ``fraud``, ``virus``, ...), and getOriginalRecipients() returns all
+Original-Rcpt-To addresses as an array of decoded strings in either case.
+
+Example::
+
+    $parser = new ezcMailParser();
+    $mails = $parser->parseMail( $set );
+    foreach ( $mails as $mail )
+    {
+        if ( !( $mail->body instanceof ezcMailMultipartReport ) )
+        {
+            continue;
+        }
+        foreach ( $mail->body->getParts() as $part )
+        {
+            if ( $part instanceof ezcMailDeliveryStatus )
+            {
+                foreach ( $part->recipients as $i => $recipient )
+                {
+                    echo $part->getRecipientAddress( $i ), ' ',
+                         $part->getRecipientAction( $i ), ' ',
+                         $part->getRecipientStatus( $i ), "\n";
+                }
+            }
+            elseif ( $part instanceof ezcMailFeedbackReport )
+            {
+                echo $part->getFeedbackType(), ': ',
+                     implode( ', ', $part->getOriginalRecipients() ), "\n";
+            }
+        }
+    }
+
+The original message of a bounce can contain attachments. The parser writes
+them to the temporary directory like any other attachment, and removes them
+when the script ends. When processing many bounces, parse a limited number of
+messages per run.
+
 Displaying HTML mail with inline images
 ---------------------------------------
 
