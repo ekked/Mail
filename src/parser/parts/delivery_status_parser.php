@@ -161,9 +161,9 @@ class ezcMailDeliveryStatusParser extends ezcMailPartParser
             return;
         }
 
-        // Unfold a continuation line, unless the field would grow beyond 64 KiB.
+        // Unfold a continuation line, unless the field would grow beyond the maximum header length.
         $continuation = trim( $line );
-        if ( strlen( $this->headerValue ) + 1 + strlen( $continuation ) > 65536 )
+        if ( strlen( $this->headerValue ) + 1 + strlen( $continuation ) > ezcMailPartParser::$maxHeaderLength )
         {
             return;
         }
