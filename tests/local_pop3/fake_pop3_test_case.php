@@ -159,6 +159,52 @@ abstract class ezcMailTransportPop3LocalTestCase extends ezcTestCase
 
     private $servers = array();
 
+    private $certFiles = array();
+
+    /**
+     * Generates a self-signed certificate (CN localhost, 2048-bit RSA, valid
+     * one day) with its key in one PEM file and returns the path. The file is
+     * removed in tearDown(). Skips the test when OpenSSL cannot create keys.
+     *
+     * @return string
+     */
+    protected function selfSignedCertificate()
+    {
+        if ( !function_exists( 'openssl_pkey_new' ) )
+        {
+            $this->markTestSkipped( 'The openssl extension is not available.' );
+        }
+        $key = @openssl_pkey_new( array( 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA ) );
+        if ( $key === false )
+        {
+            $this->markTestSkipped( 'OpenSSL could not generate a key.' );
+        }
+        $csr = openssl_csr_new( array( 'commonName' => 'localhost' ), $key, array( 'digest_alg' => 'sha256' ) );
+        $cert = $csr === false ? false : openssl_csr_sign( $csr, null, $key, 1, array( 'digest_alg' => 'sha256' ) );
+        if ( $cert === false )
+        {
+            $this->markTestSkipped( 'OpenSSL could not sign a certificate.' );
+        }
+        openssl_x509_export( $cert, $certPem );
+        openssl_pkey_export( $key, $keyPem );
+        $file = tempnam( sys_get_temp_dir(), 'ezcmailtls' );
+        file_put_contents( $file, $certPem . $keyPem );
+        $this->certFiles[] = $file;
+        return $file;
+    }
+
+    /**
+     * Returns connection options that trust the certificate in $certFile and
+     * expect the peer name localhost.
+     *
+     * @param string $certFile
+     * @return array
+     */
+    protected function tlsClientOptions( $certFile )
+    {
+        return array( 'ssl' => array( 'cafile' => $certFile, 'peer_name' => 'localhost' ) );
+    }
+
     protected function tearDown(): void
     {
         foreach ( $this->servers as $server )
@@ -166,6 +212,11 @@ abstract class ezcMailTransportPop3LocalTestCase extends ezcTestCase
             $server->stop();
         }
         $this->servers = array();
+        foreach ( $this->certFiles as $file )
+        {
+            @unlink( $file );
+        }
+        $this->certFiles = array();
         parent::tearDown();
     }
 
