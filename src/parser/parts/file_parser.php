@@ -86,11 +86,14 @@ class ezcMailFileParser extends ezcMailPartParser
     private $fileName = null;
 
     /**
-     * Static counter used to generate unique directory names.
+     * Optional callable returning the name of the attachment directory.
      *
-     * @var int
+     * Intended for tests that need a fixed name. When null, a random name
+     * is generated.
+     *
+     * @var callable|null
      */
-    private static $counter = 1;
+    public static $directoryNameGenerator = null;
 
     /**
      * Holds if data has been written to the output file or not.
@@ -137,13 +140,14 @@ class ezcMailFileParser extends ezcMailPartParser
             $fileName = "filename";
         }
 
-        if ( empty( $fileName ) )  // $fileName can be empty in reality, then the openFile() call fails because it's trying to open a directory with fopen
+        // clean file name (replace unsafe characters with underscores)
+        $fileName = preg_replace( '/[^A-Za-z0-9-. ]/', '_', $fileName );
+
+        // An empty name or one made of dots and blanks only ("..") would point at a directory.
+        if ( trim( $fileName, '. ' ) === '' )
         {
             $fileName = "filename";
         }
-
-        // clean file name (replace unsafe characters with underscores)
-        $fileName = preg_replace( '/[^A-Za-z0-9-. ]/', '_', $fileName );
 
         if ( strlen( $fileName ) > 200 )
         {
@@ -166,12 +170,25 @@ class ezcMailFileParser extends ezcMailPartParser
      */
     private function openFile( $fileName )
     {
-        // The filename is now relative, we need to extend it with the absolute path.
-        // To provide uniqueness we put the file in a directory based on processID and rand.
-        $dirName = ezcMailParser::getTmpDir() . getmypid() . '-' . self::$counter++ . '/';
-        if ( !is_dir( $dirName ) )
+        // Each attachment gets a fresh directory with a random name. mkdir() must
+        // create it: an existing directory or symlink under that name is never reused.
+        $tmpDir = ezcMailParser::getTmpDir();
+        $dirName = null;
+        for ( $attempt = 0; $attempt < 5; $attempt++ )
         {
-            mkdir( $dirName, 0700 );
+            $name = self::$directoryNameGenerator !== null
+                ? call_user_func( self::$directoryNameGenerator )
+                : 'ezcmail-' . bin2hex( random_bytes( 8 ) );
+            $candidate = $tmpDir . $name . DIRECTORY_SEPARATOR;
+            if ( @mkdir( $candidate, 0700 ) )
+            {
+                $dirName = $candidate;
+                break;
+            }
+        }
+        if ( $dirName === null )
+        {
+            throw new ezcBaseFileNotFoundException( $tmpDir . 'ezcmail-*' );
         }
 
         // remove the directory and the file when PHP shuts down
