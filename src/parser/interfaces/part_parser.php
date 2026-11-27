@@ -99,6 +99,33 @@ abstract class ezcMailPartParser
     public static $parseMultipartMixedTextAttachmentsAsFiles = false;
 
     /**
+     * Maximum nesting depth of MIME parts accepted by the parser.
+     *
+     * Set it through the parser options ($maxPartDepth).
+     *
+     * @var int
+     */
+    public static $maxPartDepth = 50;
+
+    /**
+     * Maximum number of MIME parts accepted in one mail.
+     *
+     * Set it through the parser options ($maxPartCount).
+     *
+     * @var int
+     */
+    public static $maxPartCount = 2000;
+
+    /**
+     * Maximum length in bytes of one header (including folded lines).
+     *
+     * Set it through the parser options ($maxHeaderLength).
+     *
+     * @var int
+     */
+    public static $maxHeaderLength = 65536;
+
+    /**
      * The name of the last header parsed.
      *
      * This variable is used when glueing together multi-line headers.
