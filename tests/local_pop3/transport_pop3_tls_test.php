@@ -23,6 +23,7 @@
  * @filesource
  * @package Mail
  * @subpackage Tests
+ */
 
 require_once __DIR__ . '/fake_pop3_test_case.php';
 
@@ -72,6 +73,24 @@ class ezcMailTransportPop3TlsTest extends ezcMailTransportPop3LocalTestCase
         $state = $server->state();
         $this->assertTrue( $state['tls'] );
         $this->assertNotContains( 'STLS', $state['afterTls'] );
+        $this->assertNotEmpty( array_filter( $state['afterTls'], function ( $l ) { return strpos( $l, 'USER ' ) === 0; } ) );
+        $this->assertNotEmpty( array_filter( $state['afterTls'], function ( $l ) { return strpos( $l, 'PASS ' ) === 0; } ) );
+    }
+
+    public function testFailedHandshakeSendsNoCredentials()
+    {
+        $cert = $this->selfSignedCertificate();
+        $server = $this->startServer( $this->mailboxConfig( array( 'tls' => 'starttls', 'cert' => $cert ) ) );
+        try
+        {
+            $this->createTransport( $server, array( 'startTls' => true, 'connectionOptions' => array( 'ssl' => array( 'cafile' => $cert, 'peer_name' => 'other.invalid' ) ) ) );
+            $this->fail( 'Expected ezcMailTransportException' );
+        }
+        catch ( ezcMailTransportException $e )
+        {
+            $this->assertInstanceOf( 'ezcMailTransportException', $e );
+        }
+        $this->assertSame( array(), $this->credentialCommands( $server ) );
     }
 
     public function testApopAfterStlsUsesTheGreetingTimestamp()
