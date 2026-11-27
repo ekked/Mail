@@ -283,6 +283,14 @@ class ezcMailTransportConnection
         {
             throw new ezcMailTransportException( $message );
         }
+        // bytes buffered before the handshake were sent in the clear (a
+        // man in the middle can append lines to the STARTTLS/STLS reply) and
+        // would otherwise be read later as if they came over TLS
+        $meta = stream_get_meta_data( $this->connection );
+        if ( isset( $meta['unread_bytes'] ) && $meta['unread_bytes'] > 0 )
+        {
+            throw new ezcMailTransportException( $message . ' The server sent data before the TLS handshake.' );
+        }
         $method = STREAM_CRYPTO_METHOD_TLS_CLIENT;
         $connectionOptions = $this->options->connectionOptions;
         if ( isset( $connectionOptions['ssl']['crypto_method'] ) )

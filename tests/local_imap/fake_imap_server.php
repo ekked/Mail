@@ -258,7 +258,8 @@ class ezcMailFakeImapSession
             case 'STARTTLS':
                 if ( $this->tlsMode() === 'starttls' && !$this->tlsActive )
                 {
-                    $this->send( "{$tag} OK Begin TLS negotiation now" );
+                    $this->send( "{$tag} OK Begin TLS negotiation now"
+                        . ( isset( $this->config['inject_after_starttls'] ) ? "\r\n" . $this->config['inject_after_starttls'] : '' ) );
                     if ( !$this->enableTls() )
                     {
                         return false;
@@ -279,6 +280,18 @@ class ezcMailFakeImapSession
                 return false;
             case 'LOGIN':
                 $this->cmdLogin( $tag, $args );
+                break;
+            case 'AUTHENTICATE':
+                // any token is accepted; the check of the token is not part of the fake
+                if ( count( $args ) >= 1 && strtoupper( $args[0] ) === 'XOAUTH2' )
+                {
+                    $this->user = 'xoauth2';
+                    $this->send( "{$tag} OK AUTHENTICATE completed" );
+                }
+                else
+                {
+                    $this->send( "{$tag} NO Unsupported mechanism" );
+                }
                 break;
             default:
                 $this->dispatchAuthenticated( $tag, $command, $uid, $args );

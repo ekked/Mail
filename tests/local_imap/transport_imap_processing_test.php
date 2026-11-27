@@ -159,7 +159,8 @@ class ezcMailTransportImapProcessingTest extends ezcMailTransportImapLocalTestCa
         $this->assertFalse( $imap->serverSupports( 'UIDPLUS' ) );
         $imap->disconnect();
 
-        $this->assertCount( 1, $this->commandsContaining( $server, 'CAPABILITY' ) );
+        // one before LOGIN (LOGINDISABLED check), one after it; the three serverSupports() calls are cached
+        $this->assertCount( 2, $this->commandsContaining( $server, 'CAPABILITY' ) );
     }
 
     public function testMoveWithMoveCapability()
