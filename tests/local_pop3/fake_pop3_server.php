@@ -53,9 +53,18 @@
  *                  'refuse' (answer -ERR to STLS)
  *  - cert:         path of a PEM file with certificate and key, used by the
  *                  TLS modes
+ *  - tokens:       array( user => token ) accepted by AUTH XOAUTH2. Setting it
+ *                  adds "SASL XOAUTH2" to the CAPA lines. A mismatch is
+ *                  answered with a "+" line carrying the base64 of
+ *                  {"status":"401"}; the server then reads one more line (the
+ *                  client's empty line) and answers with -ERR. Without
+ *                  "tokens", AUTH XOAUTH2 is refused.
  *
- * The final state also holds "tls" (true when the connection was upgraded)
- * and "afterTls" (the command lines received after the upgrade).
+ * The final state also holds "tls" (true when the connection was upgraded),
+ * "afterTls" (the command lines received after the upgrade) and "auth_user"
+ * (the user named in the last XOAUTH2 initial response, or null). The token of
+ * an XOAUTH2 response is never recorded: the log shows "<redacted>" in its
+ * place.
  */
 class ezcMailFakePop3Session
 {
@@ -70,6 +79,8 @@ class ezcMailFakePop3Session
     private $authenticated = false;
     private $tlsActive = false;
     private $afterTls = array();
+    private $authUser = null;
+    private $pendingAuth = false;
 
     public function __construct( array $config )
     {
@@ -122,7 +133,7 @@ class ezcMailFakePop3Session
         }
         fclose( $server );
         $flags = defined( 'JSON_INVALID_UTF8_SUBSTITUTE' ) ? JSON_INVALID_UTF8_SUBSTITUTE : 0;
-        fwrite( STDOUT, json_encode( array( 'log' => $this->log, 'state' => array( 'messages' => $this->messages, 'tls' => $this->tlsActive, 'afterTls' => $this->afterTls ) ), $flags ) . "\n" );
+        fwrite( STDOUT, json_encode( array( 'log' => $this->log, 'state' => array( 'messages' => $this->messages, 'tls' => $this->tlsActive, 'afterTls' => $this->afterTls, 'auth_user' => $this->authUser ) ), $flags ) . "\n" );
         fflush( STDOUT );
     }
 
@@ -157,10 +168,10 @@ class ezcMailFakePop3Session
             {
                 $line = substr( $buffer, 0, $pos );
                 $buffer = substr( $buffer, $pos + 2 );
-                $this->log[] = $line;
+                $this->log[] = preg_replace( '/^(AUTH XOAUTH2 ).+$/i', '$1<redacted>', $line );
                 if ( $this->tlsActive && $this->tlsMode() === 'starttls' )
                 {
-                    $this->afterTls[] = $line;
+                    $this->afterTls[] = end( $this->log );
                 }
                 if ( $this->dispatch( $line ) === false )
                 {
@@ -230,6 +241,13 @@ class ezcMailFakePop3Session
 
     private function dispatch( $line )
     {
+        if ( $this->pendingAuth )
+        {
+            // the client's reply to the failure challenge ends the command
+            $this->pendingAuth = false;
+            $this->send( '-ERR Authentication failed' );
+            return true;
+        }
         $parts = explode( ' ', $line );
         $command = strtoupper( $parts[0] );
         $args = array_slice( $parts, 1 );
@@ -255,6 +273,10 @@ class ezcMailFakePop3Session
         if ( $command === 'CAPA' )
         {
             $caps = isset( $this->config['capabilities'] ) ? $this->config['capabilities'] : array( 'TOP', 'UIDL', 'USER' );
+            if ( isset( $this->config['tokens'] ) && !in_array( 'SASL XOAUTH2', $caps, true ) )
+            {
+                $caps[] = 'SASL XOAUTH2';
+            }
             $this->sendMulti( '+OK capability list follows', implode( "\r\n", $caps ) );
             return true;
         }
@@ -299,6 +321,10 @@ class ezcMailFakePop3Session
             $this->authenticated = $ok;
             $this->send( $ok ? '+OK logged in' : '-ERR invalid credentials' );
         }
+        else if ( $command === 'AUTH' && count( $args ) >= 1 && strtoupper( $args[0] ) === 'XOAUTH2' && isset( $this->config['tokens'] ) )
+        {
+            $this->authXoauth2( isset( $args[1] ) ? $args[1] : '' );
+        }
         else if ( $command === 'APOP' && count( $args ) === 2 && !empty( $this->config['apop'] ) )
         {
             $ok = isset( $users[$args[0]] ) && md5( self::TIMESTAMP . $users[$args[0]] ) === $args[1];
@@ -309,6 +335,27 @@ class ezcMailFakePop3Session
         {
             $this->send( '-ERR unknown command or not authenticated' );
         }
+    }
+
+    private function authXoauth2( $initialResponse )
+    {
+        $decoded = base64_decode( $initialResponse, true );
+        $user = null;
+        $token = null;
+        if ( is_string( $decoded ) && preg_match( '/^user=([^\x01]*)\x01auth=Bearer ([^\x01]*)\x01\x01$/', $decoded, $m ) )
+        {
+            $user = $m[1];
+            $token = $m[2];
+            $this->authUser = $user;
+        }
+        if ( $user !== null && isset( $this->config['tokens'][$user] ) && $this->config['tokens'][$user] === $token )
+        {
+            $this->authenticated = true;
+            $this->send( '+OK logged in' );
+            return;
+        }
+        $this->pendingAuth = true;
+        $this->send( '+ ' . base64_encode( '{"status":"401"}' ) );
     }
 
     private function transaction( $command, array $args )
