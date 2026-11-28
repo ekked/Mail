@@ -102,6 +102,7 @@ class ezcMailTransportSmtpXoauth2ScriptedTest extends ezcTestCase
         return $mail;
     }
 
+    // Scenario: SMTP accepted
     public function testAccepted()
     {
         $smtp = new ezcMailSmtpScriptedTransport( self::USER, self::TOKEN, array(

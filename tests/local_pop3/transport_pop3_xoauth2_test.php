@@ -50,6 +50,7 @@ class ezcMailTransportPop3Xoauth2Test extends ezcMailTransportPop3LocalTestCase
         } ) );
     }
 
+    // Scenario: Accepted token
     public function testAcceptedToken()
     {
         $server = $this->startServer( $this->mailboxConfig( array( 'tokens' => array( self::USER => self::TOKEN ) ) ) );
@@ -66,6 +67,7 @@ class ezcMailTransportPop3Xoauth2Test extends ezcMailTransportPop3LocalTestCase
         $this->assertStringNotContainsString( self::TOKEN, implode( "\n", $server->received() ) );
     }
 
+    // Scenario: Rejected token with challenge (POP3)
     public function testRejectedTokenAnswersTheChallengeWithAnEmptyLine()
     {
         $server = $this->startServer( $this->mailboxConfig( array( 'tokens' => array( self::USER => 'another-token' ) ) ) );

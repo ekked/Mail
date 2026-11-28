@@ -50,6 +50,7 @@ class ezcMailTransportImapXoauth2Test extends ezcMailTransportImapLocalTestCase
         } ) );
     }
 
+    // Scenario: IMAP accepted and rejected (accepted)
     public function testAcceptedToken()
     {
         $server = $this->startServer( $this->mailboxConfig( array( 'tokens' => array( self::USER => self::TOKEN ) ) ) );
@@ -67,6 +68,7 @@ class ezcMailTransportImapXoauth2Test extends ezcMailTransportImapLocalTestCase
         $this->assertStringNotContainsString( self::TOKEN, implode( "\n", $server->received() ) );
     }
 
+    // Scenario: Rejected token with challenge
     public function testRejectedTokenAnswersTheChallengeWithAnEmptyLine()
     {
         $server = $this->startServer( $this->mailboxConfig( array( 'tokens' => array( self::USER => 'another-token' ) ) ) );
