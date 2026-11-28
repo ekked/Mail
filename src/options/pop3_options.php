@@ -41,8 +41,9 @@
  *
  * @property int $authenticationMethod
  *           Specifies the method to connect to the POP3 transport. The methods
- *           supported are {@link ezcMailPop3Transport::AUTH_PLAIN_TEXT} and
- *           {@link ezcMailPop3Transport::AUTH_APOP}.
+ *           supported are {@link ezcMailPop3Transport::AUTH_PLAIN_TEXT} (1),
+ *           {@link ezcMailPop3Transport::AUTH_APOP} (2) and
+ *           {@link ezcMailPop3Transport::AUTH_XOAUTH2} (3).
  *
  * @package Mail
  * @version //autogen//

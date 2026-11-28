@@ -137,6 +137,12 @@ class ezcMailPop3Transport
     const AUTH_APOP = 2;
 
     /**
+     * XOAUTH2 authorization (SASL). The password argument of authenticate()
+     * carries the OAuth 2.0 access token.
+     */
+    const AUTH_XOAUTH2 = 3;
+
+    /**
      * Holds the connection state.
      *
      * $var int {@link STATE_NOT_CONNECTED},
@@ -436,6 +442,27 @@ class ezcMailPop3Transport
             if ( !$this->isPositiveResponse( $response ) )
             {
                 throw new ezcMailTransportException( "The POP3 server did not accept the APOP login: {$response}." );
+            }
+        }
+        else if ( $method == self::AUTH_XOAUTH2 ) // XOAUTH2 login, $password is the access token
+        {
+            $digest = base64_encode( "user={$user}\1auth=Bearer {$password}\1\1" );
+            $this->connection->sendData( "AUTH XOAUTH2 {$digest}" );
+            $response = trim( $this->connection->getLine() );
+            if ( strpos( $response, '+ ' ) === 0 || $response === '+' )
+            {
+                // The server sent a base64 encoded error document as a challenge;
+                // an empty line makes it send the final -ERR.
+                $this->connection->sendData( '' );
+                $response = trim( $this->connection->getLine() );
+                if ( !$this->isPositiveResponse( $response ) )
+                {
+                    throw new ezcMailTransportException( "The POP3 server did not accept the XOAUTH2 token: {$response}." );
+                }
+            }
+            else if ( !$this->isPositiveResponse( $response ) )
+            {
+                throw new ezcMailTransportException( "The POP3 server did not accept the XOAUTH2 token: {$response}." );
             }
         }
         else
