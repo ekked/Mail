@@ -134,10 +134,15 @@ class ezcMailTransportSmtpXoauth2ScriptedTest extends ezcTestCase
             $smtp->send( $this->mail() );
             $this->fail( 'Expected an exception for the 535 reply.' );
         }
-        catch ( ezcMailException $e )
+        catch ( ezcMailTransportException $e )
         {
             $this->assertStringNotContainsString( self::TOKEN, $e->getMessage() );
             $this->assertStringNotContainsString( base64_encode( self::TOKEN ), $e->getMessage() );
+            $digest = base64_encode( "user=" . self::USER . "\x01auth=Bearer " . self::TOKEN . "\x01\x01" );
+            $this->assertStringNotContainsString( $digest, $e->getMessage() );
+            $this->assertStringNotContainsString( 'auth=Bearer', $e->getMessage() );
+            // send() wraps the SMTP exception; only its message text survives.
+            $this->assertStringContainsString( 'did not accept', $e->getMessage() );
         }
         $this->assertNotContains( 'DATA', $smtp->sent );
     }
