@@ -250,7 +250,7 @@ Using stronger authentication methods with the SMTP transports
 --------------------------------------------------------------
 
 The SMTP transports supports various authentication methods: DIGEST-MD5,
-CRAM-MD5, NTLM, LOGIN, PLAIN. Not all methods are supported by all servers, and
+CRAM-MD5, NTLM, LOGIN, PLAIN, XOAUTH2. Not all methods are supported by all servers, and
 some servers don't support authentication at all. NTLM authentication requires
 the mcrypt PHP extension.
 
@@ -267,6 +267,22 @@ thrown.
 
 .. include:: tutorial/tutorial_smtp_auth.php
    :literal:
+
+The IMAP and POP3 transports support XOAUTH2 as well. The access token is
+passed in place of the password. It is sent as the initial response; if the
+server answers with a continuation challenge (an error message in JSON), an
+empty line is sent. Acquiring and refreshing the token is the job of the
+application.
+
+For POP3 the method is selected with the option authenticationMethod::
+
+    $options = new ezcMailPop3TransportOptions();
+    $options->authenticationMethod = ezcMailPop3Transport::AUTH_XOAUTH2;
+
+For IMAP there is no such option; the method is the third argument of
+authenticate()::
+
+    $imap->authenticate( $user, $token, ezcMailImapTransport::AUTH_XOAUTH2 );
 
 Avoid Bcc headers appearing in the sent mails
 ---------------------------------------------

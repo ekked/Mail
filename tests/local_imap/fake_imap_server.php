@@ -56,9 +56,20 @@
  *                  the default ("{tag}" is replaced by the command tag)
  *  - capabilities_plain: the capability string announced before a STARTTLS
  *                  upgrade (default: the value of "capabilities")
+ *  - tokens:       array( user => token ) accepted by AUTHENTICATE XOAUTH2.
+ *                  Setting it adds AUTH=XOAUTH2 to the announced capabilities.
+ *                  A mismatch is answered with a "+" line carrying the base64
+ *                  of {"status":"401"}; the server then reads one more line
+ *                  (the client's empty line) and answers the command with NO.
+ *                  Without "tokens", AUTHENTICATE XOAUTH2 is accepted for any
+ *                  token only when the capabilities announce AUTH=XOAUTH2,
+ *                  and refused with NO otherwise.
  *
- * The final state also holds "tls" (true when the connection was upgraded)
- * and "afterTls" (the command lines received after the upgrade).
+ * The final state also holds "tls" (true when the connection was upgraded),
+ * "afterTls" (the command lines received after the upgrade) and "auth_user"
+ * (the user named in the last XOAUTH2 initial response, or null). The token of
+ * an XOAUTH2 response is never recorded: the log shows "<redacted>" in its
+ * place.
  *
  * Mailbox names in commands are unquoted and decoded from modified UTF-7;
  * the log keeps the raw command, the state holds the decoded names.
@@ -77,6 +88,8 @@ class ezcMailFakeImapSession
     private $capabilities;
     private $tlsActive = false;
     private $afterTls = array();
+    private $authUser = null;
+    private $pendingAuthTag = null;
 
     public function __construct( array $config )
     {
@@ -86,6 +99,7 @@ class ezcMailFakeImapSession
         {
             $this->capabilities = $config['capabilities_plain'];
         }
+        $this->capabilities = $this->withXoauth2( $this->capabilities );
         $this->sequence = isset( $config['sequence'] ) ? array_values( $config['sequence'] ) : array();
         $mailboxes = isset( $config['mailboxes'] ) ? $config['mailboxes'] : array();
         foreach ( $mailboxes as $name => $mailbox )
@@ -103,6 +117,18 @@ class ezcMailFakeImapSession
                 'messages' => $messages
             );
         }
+    }
+
+    /**
+     * Adds AUTH=XOAUTH2 to $capabilities when "tokens" is configured.
+     */
+    private function withXoauth2( $capabilities )
+    {
+        if ( isset( $this->config['tokens'] ) && !$this->has( 'AUTH=XOAUTH2', $capabilities ) )
+        {
+            $capabilities .= ' AUTH=XOAUTH2';
+        }
+        return $capabilities;
     }
 
     private function tlsMode()
@@ -188,10 +214,10 @@ class ezcMailFakeImapSession
             {
                 $line = substr( $buffer, 0, $pos );
                 $buffer = substr( $buffer, $pos + 2 );
-                $this->log[] = $line;
+                $this->log[] = preg_replace( '/^(\S+ AUTHENTICATE XOAUTH2 ).+$/i', '$1<redacted>', $line );
                 if ( $this->tlsActive && $this->tlsMode() === 'starttls' )
                 {
-                    $this->afterTls[] = $line;
+                    $this->afterTls[] = end( $this->log );
                 }
                 if ( $this->dispatch( $line ) === false )
                 {
@@ -233,6 +259,14 @@ class ezcMailFakeImapSession
      */
     private function dispatch( $line )
     {
+        if ( $this->pendingAuthTag !== null )
+        {
+            // the client's reply to the failure challenge ends the command
+            $tag = $this->pendingAuthTag;
+            $this->pendingAuthTag = null;
+            $this->send( "{$tag} NO AUTHENTICATE failed" );
+            return true;
+        }
         if ( !preg_match( '/^(\S+) (\S+)(?: (.*))?$/', $line, $m ) )
         {
             $this->send( '* BAD Malformed command' );
@@ -276,7 +310,7 @@ class ezcMailFakeImapSession
                     }
                     if ( isset( $this->config['capabilities'] ) )
                     {
-                        $this->capabilities = $this->config['capabilities'];
+                        $this->capabilities = $this->withXoauth2( $this->config['capabilities'] );
                     }
                 }
                 else
@@ -292,16 +326,7 @@ class ezcMailFakeImapSession
                 $this->cmdLogin( $tag, $args );
                 break;
             case 'AUTHENTICATE':
-                // any token is accepted; the check of the token is not part of the fake
-                if ( count( $args ) >= 1 && strtoupper( $args[0] ) === 'XOAUTH2' )
-                {
-                    $this->user = 'xoauth2';
-                    $this->send( "{$tag} OK AUTHENTICATE completed" );
-                }
-                else
-                {
-                    $this->send( "{$tag} NO Unsupported mechanism" );
-                }
+                $this->cmdAuthenticate( $tag, $args );
                 break;
             default:
                 $this->dispatchAuthenticated( $tag, $command, $uid, $args );
@@ -346,9 +371,49 @@ class ezcMailFakeImapSession
         $this->$method( $tag, $uid, $args );
     }
 
-    private function has( $capability )
+    private function has( $capability, $capabilities = null )
     {
-        return in_array( $capability, explode( ' ', strtoupper( $this->capabilities ) ), true );
+        $capabilities = $capabilities === null ? $this->capabilities : $capabilities;
+        return in_array( $capability, explode( ' ', strtoupper( $capabilities ) ), true );
+    }
+
+    private function cmdAuthenticate( $tag, array $args )
+    {
+        if ( count( $args ) < 1 || strtoupper( $args[0] ) !== 'XOAUTH2' )
+        {
+            $this->send( "{$tag} NO Unsupported mechanism" );
+            return;
+        }
+        if ( !isset( $this->config['tokens'] ) )
+        {
+            if ( $this->has( 'AUTH=XOAUTH2' ) )
+            {
+                $this->user = 'xoauth2';
+                $this->send( "{$tag} OK AUTHENTICATE completed" );
+            }
+            else
+            {
+                $this->send( "{$tag} NO Unsupported mechanism" );
+            }
+            return;
+        }
+        $decoded = isset( $args[1] ) ? base64_decode( $args[1], true ) : false;
+        $user = null;
+        $token = null;
+        if ( is_string( $decoded ) && preg_match( '/^user=([^\x01]*)\x01auth=Bearer ([^\x01]*)\x01\x01$/', $decoded, $m ) )
+        {
+            $user = $m[1];
+            $token = $m[2];
+            $this->authUser = $user;
+        }
+        if ( $user !== null && isset( $this->config['tokens'][$user] ) && $this->config['tokens'][$user] === $token )
+        {
+            $this->user = $user;
+            $this->send( "{$tag} OK AUTHENTICATE completed" );
+            return;
+        }
+        $this->pendingAuthTag = $tag;
+        $this->send( '+ ' . base64_encode( '{"status":"401"}' ) );
     }
 
     private function cmdLogin( $tag, array $args )
@@ -903,7 +968,7 @@ class ezcMailFakeImapSession
 
     private function state()
     {
-        return array( 'mailboxes' => $this->mailboxes, 'tls' => $this->tlsActive, 'afterTls' => $this->afterTls );
+        return array( 'mailboxes' => $this->mailboxes, 'tls' => $this->tlsActive, 'afterTls' => $this->afterTls, 'auth_user' => $this->authUser );
     }
 }
 

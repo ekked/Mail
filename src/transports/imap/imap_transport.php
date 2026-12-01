@@ -717,7 +717,9 @@ class ezcMailImapTransport
             // If we are using the XOAuth2 SASL mechanism we will get a base64 encoded response back to get standard
             // response back we then need to send a blank response "\r\n" to the authentication response.
             // @see https://developers.google.com/gmail/imap/xoauth2-protocol
-            if ( $method === self::AUTH_XOAUTH2 )
+            // A tagged NO/BAD is already the final answer; only a continuation
+            // line ("+ ...") is waiting for the empty reply.
+            if ( $method === self::AUTH_XOAUTH2 && strpos( $response, '+' ) === 0 )
             {
                 $this->connection->sendData( "\r\n" );
                 $response = trim( $this->connection->getLine() );
