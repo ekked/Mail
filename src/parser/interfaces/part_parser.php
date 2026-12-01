@@ -99,6 +99,49 @@ abstract class ezcMailPartParser
     public static $parseMultipartMixedTextAttachmentsAsFiles = false;
 
     /**
+     * Maximum nesting depth of MIME parts accepted by the parser.
+     *
+     * Set it through the parser options ($maxPartDepth).
+     *
+     * @var int
+     */
+    public static $maxPartDepth = 50;
+
+    /**
+     * Maximum number of MIME parts accepted in one mail.
+     *
+     * Set it through the parser options ($maxPartCount).
+     *
+     * @var int
+     */
+    public static $maxPartCount = 2000;
+
+    /**
+     * Maximum length in bytes of one header (including folded lines).
+     *
+     * Set it through the parser options ($maxHeaderLength).
+     *
+     * @var int
+     */
+    public static $maxHeaderLength = 65536;
+
+    /**
+     * Number of MIME parts created so far for the message being parsed.
+     *
+     * Reset to 0 by ezcMailParser before each message.
+     *
+     * @var int
+     */
+    public static $partCount = 0;
+
+    /**
+     * Nesting depth of this parser (0 for the root of a message).
+     *
+     * @var int
+     */
+    protected $depth = 0;
+
+    /**
      * The name of the last header parsed.
      *
      * This variable is used when glueing together multi-line headers.
@@ -155,6 +198,25 @@ abstract class ezcMailPartParser
             }
         }
         $bodyParser = null;
+
+        // Stop at the part count limit: the part is dropped. The body of a
+        // message is not counted, only the parts inside it.
+        if ( !( $parentParser instanceof ezcMailRfc822Parser )
+             && ++ezcMailPartParser::$partCount > ezcMailPartParser::$maxPartCount )
+        {
+            return null;
+        }
+
+        // Beyond the depth limit, containers are kept as raw attachments
+        // instead of being parsed further.
+        $depth = ( $parentParser !== null ) ? $parentParser->depth + 1 : 0;
+        if ( $depth > ezcMailPartParser::$maxPartDepth
+             && ( $mainType === 'multipart' || $mainType === 'message' ) )
+        {
+            $bodyParser = new ezcMailFileParser( $mainType, $subType, $headers );
+            $bodyParser->depth = $depth;
+            return $bodyParser;
+        }
 
         // create the correct type parser for this the detected type of part
         switch ( $mainType )
@@ -237,6 +299,10 @@ abstract class ezcMailPartParser
                 $bodyParser = new ezcMailFileParser( $mainType, $subType, $headers );
                 break;
         }
+        if ( $bodyParser !== null )
+        {
+            $bodyParser->depth = $depth;
+        }
         return $bodyParser;
     }
 
@@ -270,15 +336,25 @@ abstract class ezcMailPartParser
         }
         else if ( $this->lastParsedHeader !== null ) // take care of folding
         {
+            $addition = str_replace( "\t", " ", $line );
             if ( !in_array( strtolower( $this->lastParsedHeader ), self::$uniqueHeaders ) )
             {
                 $arr = $headers[$this->lastParsedHeader];
-                $arr[0][count( $arr[0] ) - 1] .= str_replace( "\t", " ", $line );
+                // drop a continuation that would make the field too long
+                if ( strlen( $arr[0][count( $arr[0] ) - 1] ) + strlen( $addition ) > self::$maxHeaderLength )
+                {
+                    return;
+                }
+                $arr[0][count( $arr[0] ) - 1] .= $addition;
                 $headers[$this->lastParsedHeader] = $arr;
             }
             else
             {
-                $headers[$this->lastParsedHeader] .= str_replace( "\t", " ", $line );
+                if ( strlen( $headers[$this->lastParsedHeader] ) + strlen( $addition ) > self::$maxHeaderLength )
+                {
+                    return;
+                }
+                $headers[$this->lastParsedHeader] .= $addition;
             }
         }
         // else -invalid syntax, this should never happen.

@@ -62,6 +62,15 @@
  *           Specifies whether to parse the text attachments that are sub-parts
  *           of a multipart/mixed part as an ezcMailText part
  *           (default) or in an ezcMailFile (by setting the option to true).
+ * @property int $maxPartDepth
+ *           Maximum nesting depth of MIME parts (int >= 1). The default value
+ *           is 50.
+ * @property int $maxPartCount
+ *           Maximum number of MIME parts in one mail (int >= 1). The default
+ *           value is 2000.
+ * @property int $maxHeaderLength
+ *           Maximum length of one header in bytes (int >= 1000). The default
+ *           value is 65536.
  * @package Mail
  * @version //autogen//
  */
@@ -82,6 +91,9 @@ class ezcMailParserOptions extends ezcBaseOptions
         $this->fileClass = 'ezcMailFile'; // default value for file attachment class is 'ezcMailFile'
         $this->parseTextAttachmentsAsFiles = false; // default is to parse text attachments in ezcMailText objects
         $this->parseMultipartMixedTextAttachmentsAsFiles = false; // default is to parse multiple/mixed text attachments in ezcMailText objects
+        $this->maxPartDepth = 50; // default maximum MIME part nesting depth
+        $this->maxPartCount = 2000; // default maximum number of MIME parts
+        $this->maxHeaderLength = 65536; // default maximum header length in bytes
 
         parent::__construct( $options );
     }
@@ -155,6 +167,18 @@ class ezcMailParserOptions extends ezcBaseOptions
                 }
                 $this->properties[$propertyName] = $propertyValue;
                 ezcMailPartParser::$parseMultipartMixedTextAttachmentsAsFiles = $propertyValue;
+                break;
+
+            case 'maxPartDepth':
+            case 'maxPartCount':
+            case 'maxHeaderLength':
+                $minimum = ( $propertyName === 'maxHeaderLength' ) ? 1000 : 1;
+                if ( !is_int( $propertyValue ) || $propertyValue < $minimum )
+                {
+                    throw new ezcBaseValueException( $propertyName, $propertyValue, 'int >= ' . $minimum );
+                }
+                $this->properties[$propertyName] = $propertyValue;
+                ezcMailPartParser::${$propertyName} = $propertyValue;
                 break;
 
             default:

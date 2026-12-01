@@ -41,18 +41,26 @@ class ezcMailDeliveryStatusParser extends ezcMailPartParser
     private $headers;
 
     /**
-     * Holds the last parsed header value, used for folding
+     * Holds the name of the field that is currently open for folding, or null.
      *
      * @var string
      */
-    private $headerValue;
+    private $lastParsedHeader = null;
 
     /**
-     * Holds the last parsed header, used for folding
+     * Holds the value of the open field.
      *
      * @var string
      */
-    private $lastParsedHeader;
+    private $headerValue = '';
+
+    /**
+     * Holds the headers holder of the current section, or null if the section
+     * has no field yet.
+     *
+     * @var ezcMailHeadersHolder
+     */
+    private $holder = null;
 
     /**
      * This mail part will be returned by the method finish().
@@ -105,36 +113,62 @@ class ezcMailDeliveryStatusParser extends ezcMailPartParser
     /**
      * Parses the header given by $line.
      *
+     * A blank line closes the current section, but only if the section has at
+     * least one field. A line that does not start a field is a continuation of
+     * the open field, or is ignored if no field is open.
+     *
      * @param string $line
      * @param ezcMailHeadersHolder $headers
      */
     protected function parseHeader( $line, ezcMailHeadersHolder $headers )
     {
-        $matches = array();
-        preg_match_all( "/^([\w_-]*):\s?(.*)/", $line, $matches, PREG_SET_ORDER );
-        if ( count( $matches ) > 0 )
+        $line = rtrim( $line, "\r\n" );
+
+        if ( trim( $line ) === '' )
         {
-            $this->lastParsedHeader = $matches[0][1];
-            $this->headerValue = trim( $matches[0][2] );
-        }
-        else if ( isset( $this->lastParsedHeader ) && $this->lastParsedHeader !== null ) // take care of folding
-        {
-            $this->headerValue .= $line;
-        }
-        if ( strlen( trim( $line ) ) == 0 )
-        {
-            $this->section++;
-            $this->part->createRecipient();
+            if ( $this->holder !== null )
+            {
+                $this->section++;
+                $this->holder = null;
+                $this->lastParsedHeader = null;
+                $this->headerValue = '';
+            }
             return;
         }
-        if ( $this->section == 0 )
+
+        if ( preg_match( '/^([!-9;-~]+):[ \t]*(.*)$/', $line, $matches ) === 1 )
         {
-            $this->part->message[$this->lastParsedHeader] = $this->headerValue;
+            if ( $this->holder === null )
+            {
+                if ( $this->section === 0 )
+                {
+                    $this->holder = $this->part->message;
+                }
+                else
+                {
+                    // Recipient holders are created when their first field arrives.
+                    $this->holder = $this->part->recipients[$this->part->createRecipient()];
+                }
+            }
+            $this->lastParsedHeader = $matches[1];
+            $this->headerValue = trim( $matches[2] );
+            $this->holder[$this->lastParsedHeader] = $this->headerValue;
+            return;
         }
-        else
+
+        if ( $this->lastParsedHeader === null )
         {
-            $this->part->recipients[$this->section - 1][$this->lastParsedHeader] = $this->headerValue;
+            return;
         }
+
+        // Unfold a continuation line, unless the field would grow beyond the maximum header length.
+        $continuation = trim( $line );
+        if ( strlen( $this->headerValue ) + 1 + strlen( $continuation ) > ezcMailPartParser::$maxHeaderLength )
+        {
+            return;
+        }
+        $this->headerValue .= ' ' . $continuation;
+        $this->holder[$this->lastParsedHeader] = $this->headerValue;
     }
 
     /**
@@ -144,10 +178,6 @@ class ezcMailDeliveryStatusParser extends ezcMailPartParser
      */
     public function finish()
     {
-        if ( array_key_exists( $this->section - 1, (array) $this->part->recipients ) )
-        {
-            unset( $this->part->recipients[$this->section - 1] ); // because one extra recipient is created in parseHeader()
-        }
         $this->part->size = $this->size;
         return $this->part;
     }

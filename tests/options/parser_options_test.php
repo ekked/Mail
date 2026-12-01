@@ -134,6 +134,65 @@ class ezcMailParserOptionsTest extends ezcTestCase
         }
     }
 
+    protected function tearDown(): void
+    {
+        // Reset the static mirrors of the limit options.
+        new ezcMailParserOptions();
+        parent::tearDown();
+    }
+
+    public function testParserOptionsLimitDefaults()
+    {
+        $options = new ezcMailParserOptions();
+        $this->assertSame( 50, $options->maxPartDepth );
+        $this->assertSame( 2000, $options->maxPartCount );
+        $this->assertSame( 65536, $options->maxHeaderLength );
+        $this->assertSame( 50, ezcMailPartParser::$maxPartDepth );
+        $this->assertSame( 2000, ezcMailPartParser::$maxPartCount );
+        $this->assertSame( 65536, ezcMailPartParser::$maxHeaderLength );
+    }
+
+    public function testParserOptionsSetLimitsChangesStatics()
+    {
+        $options = new ezcMailParserOptions();
+        $options->maxPartDepth = 3;
+        $options->maxPartCount = 7;
+        $options->maxHeaderLength = 1000;
+        $this->assertSame( 3, $options->maxPartDepth );
+        $this->assertSame( 7, $options->maxPartCount );
+        $this->assertSame( 1000, $options->maxHeaderLength );
+        $this->assertSame( 3, ezcMailPartParser::$maxPartDepth );
+        $this->assertSame( 7, ezcMailPartParser::$maxPartCount );
+        $this->assertSame( 1000, ezcMailPartParser::$maxHeaderLength );
+    }
+
+    public function testParserOptionsInvalidLimits()
+    {
+        $invalid = array(
+            'maxPartDepth' => array( 'abc', 0, 1.5, null ),
+            'maxPartCount' => array( 'abc', 0, 1.5, null ),
+            'maxHeaderLength' => array( 'abc', 0, 999, 1000.5, null ),
+        );
+        foreach ( $invalid as $name => $values )
+        {
+            foreach ( $values as $value )
+            {
+                $options = new ezcMailParserOptions();
+                try
+                {
+                    $options->$name = $value;
+                    $this->fail( "Expected exception for {$name} = " . var_export( $value, true ) );
+                }
+                catch ( ezcBaseValueException $e )
+                {
+                }
+            }
+        }
+        $this->assertSame( 50, ezcMailPartParser::$maxPartDepth );
+        $this->assertSame( 2000, ezcMailPartParser::$maxPartCount );
+        $this->assertSame( 65536, ezcMailPartParser::$maxHeaderLength );
+    }
+
     public function testParserOptionsSetNotExistent()
     {
         $options = new ezcMailParserOptions();

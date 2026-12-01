@@ -207,14 +207,10 @@ class ezcMailImapSet implements ezcMailParserSet
 
                     if ( $this->bytesToRead === 0 )
                     {
-                        // hack for Microsoft Exchange, which sometimes puts
-                        // FLAGS (\Seen)) at the end of a message instead of before (!)
-                        if ( strlen( trim( $data, ")\r\n" ) !== strlen( $data ) - 3 ) )
-                        {
-                            // if the last line in a mail does not end with ")\r\n"
-                            // then read an extra line and discard it
-                            $extraData = $this->connection->getLine();
-                        }
+                        // The literal is followed by the closing parenthesis of the
+                        // FETCH response on its own line; consume it so the next
+                        // FETCH starts in sync.
+                        $extraData = $this->connection->getLine();
                     }
 
                     $this->hasMoreMailData = false;

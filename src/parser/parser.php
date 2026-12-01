@@ -253,6 +253,7 @@ class ezcMailParser
         }
         do
         {
+            ezcMailPartParser::$partCount = 0;
             $this->partParser = new ezcMailRfc822Parser();
             $data = "";
             $size = 0;

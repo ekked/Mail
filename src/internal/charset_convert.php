@@ -78,6 +78,10 @@
  * }
  * </code>
  *
+ * The default converter, convertToUTF8Iconv(), treats a charset that iconv()
+ * does not know as undeclared: text that is already valid UTF-8 is returned
+ * unchanged, any other text is read as windows-1252.
+ *
  * Developers can choose to use the error suppresion operator ('@') in front of
  * the iconv() calls in the above examples, in order to ignore the notices thrown
  * when processing broken text (issue #8369).
@@ -93,6 +97,14 @@ class ezcMailCharsetConverter
      * @var callback
      */
     private static $method = array( __CLASS__, 'convertToUTF8Iconv' );
+
+    /**
+     * Cache of charset names already probed against iconv(), mapped to a
+     * boolean telling whether iconv() knows the charset.
+     *
+     * @var array(string=>bool)
+     */
+    private static $knownCharsets = array();
 
     /**
      * Sets the callback function used for character set conversion to UTF-8.
@@ -129,6 +141,9 @@ class ezcMailCharsetConverter
      * In case $originalCharset is 'unknown-8bit' or 'x-user-defined' then
      * it is assumed to be 'latin1' (ISO-8859-1).
      *
+     * In case iconv() does not know $originalCharset, the text is returned
+     * unchanged if it is valid UTF-8, and is read as windows-1252 otherwise.
+     *
      * @param string $text
      * @param string $originalCharset
      * @return string
@@ -138,6 +153,27 @@ class ezcMailCharsetConverter
         if ( $originalCharset === 'unknown-8bit' || $originalCharset === 'x-user-defined' )
         {
             $originalCharset = "latin1";
+        }
+        if ( isset( self::$knownCharsets[$originalCharset] ) )
+        {
+            $known = self::$knownCharsets[$originalCharset];
+        }
+        else
+        {
+            $known = ( @iconv( $originalCharset, 'utf-8', '' ) !== false );
+            // Charset names come from mail headers, so the cache is bounded.
+            if ( count( self::$knownCharsets ) < 100 )
+            {
+                self::$knownCharsets[$originalCharset] = $known;
+            }
+        }
+        if ( !$known )
+        {
+            if ( preg_match( '//u', $text ) )
+            {
+                return $text;
+            }
+            return iconv( 'windows-1252', 'utf-8', $text );
         }
         return iconv( $originalCharset, 'utf-8', $text );
     }

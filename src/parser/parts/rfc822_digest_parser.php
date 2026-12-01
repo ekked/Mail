@@ -51,6 +51,13 @@ class ezcMailRfc822DigestParser extends ezcMailPartParser
     private $mailParser = null;
 
     /**
+     * Whether the nesting depth has been handed to the digested mail parser.
+     *
+     * @var bool
+     */
+    private $depthPassed = false;
+
+    /**
      * Holds the size of the digest.
      *
      * @var int
@@ -78,6 +85,12 @@ class ezcMailRfc822DigestParser extends ezcMailPartParser
      */
     public function parseBody( $line )
     {
+        if ( !$this->depthPassed )
+        {
+            // the depth is only known once the creator has set it
+            $this->mailParser->depth = $this->depth + 1;
+            $this->depthPassed = true;
+        }
         $this->mailParser->parseBody( $line );
         $this->size += strlen( $line );
     }
