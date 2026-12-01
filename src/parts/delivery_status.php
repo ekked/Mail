@@ -143,7 +143,10 @@ class ezcMailDeliveryStatus extends ezcMailPart
      */
     public function generateHeaders()
     {
-        $this->setHeader( "Content-Type", "message/delivery-status" );
+        if ( $this->getHeader( "Content-Type" ) === '' )
+        {
+            $this->setHeader( "Content-Type", "message/delivery-status" );
+        }
         return parent::generateHeaders();
     }
 
@@ -189,6 +192,145 @@ class ezcMailDeliveryStatus extends ezcMailPart
         $result = count( $this->recipients );
         $this->recipients[$result] = new ezcMailHeadersHolder();
         return $result;
+    }
+
+    /**
+     * Splits a recipient field value of the form "type; address" and decodes the address.
+     *
+     * The value is split at the first semicolon. Without a semicolon the type
+     * is an empty string and the whole trimmed value is the address.
+     * For the type "rfc822" the address is decoded as xtext (RFC 3461): a plus
+     * sign followed by two upper-case hexadecimal digits stands for that byte.
+     * Escapes that would produce control characters are left undecoded.
+     * For the type "utf-8" the escape \x{H..H} (RFC 6533) is replaced by the
+     * UTF-8 character with that code point. For all other types the trimmed
+     * value after the prefix is returned unchanged.
+     *
+     * @param string $value
+     * @return array(string=>string) with the keys 'type' (lower case) and 'address'
+     */
+    public static function decodeRecipient( $value )
+    {
+        $value = trim( (string) $value );
+        $pos = strpos( $value, ';' );
+        if ( $pos === false )
+        {
+            return array( 'type' => '', 'address' => $value );
+        }
+        $type = strtolower( trim( substr( $value, 0, $pos ) ) );
+        $address = trim( substr( $value, $pos + 1 ) );
+        if ( $type === 'rfc822' )
+        {
+            $address = preg_replace_callback(
+                '/\+([0-9A-F]{2})/',
+                function ( $m )
+                {
+                    $byte = hexdec( $m[1] );
+                    return ( $byte < 0x20 || $byte === 0x7F ) ? $m[0] : chr( $byte );
+                },
+                $address
+            );
+        }
+        elseif ( $type === 'utf-8' )
+        {
+            $address = preg_replace_callback(
+                '/\\\\x\{([0-9A-Fa-f]{1,6})\}/',
+                function ( $m )
+                {
+                    $code = hexdec( $m[1] );
+                    if ( $code < 0x20 || $code === 0x7F || $code > 0x10FFFF || ( $code >= 0xD800 && $code <= 0xDFFF ) )
+                    {
+                        return $m[0];
+                    }
+                    if ( $code < 0x80 )
+                    {
+                        return chr( $code );
+                    }
+                    if ( $code < 0x800 )
+                    {
+                        return chr( 0xC0 | ( $code >> 6 ) ) . chr( 0x80 | ( $code & 0x3F ) );
+                    }
+                    if ( $code < 0x10000 )
+                    {
+                        return chr( 0xE0 | ( $code >> 12 ) ) . chr( 0x80 | ( ( $code >> 6 ) & 0x3F ) ) . chr( 0x80 | ( $code & 0x3F ) );
+                    }
+                    return chr( 0xF0 | ( $code >> 18 ) ) . chr( 0x80 | ( ( $code >> 12 ) & 0x3F ) )
+                         . chr( 0x80 | ( ( $code >> 6 ) & 0x3F ) ) . chr( 0x80 | ( $code & 0x3F ) );
+                },
+                $address
+            );
+        }
+        return array( 'type' => $type, 'address' => $address );
+    }
+
+    /**
+     * Returns the value of the header $name of recipient $index, or an empty string.
+     *
+     * @param int $index
+     * @param string $name
+     * @return string
+     */
+    private function recipientField( $index, $name )
+    {
+        if ( !isset( $this->recipients[$index] ) )
+        {
+            return '';
+        }
+        $value = $this->recipients[$index][$name];
+        if ( is_array( $value ) )
+        {
+            $value = reset( $value );
+        }
+        return trim( (string) $value );
+    }
+
+    /**
+     * Returns the lower-case Action of recipient $index, or an empty string.
+     *
+     * @param int $index
+     * @return string
+     */
+    public function getRecipientAction( $index )
+    {
+        return strtolower( $this->recipientField( $index, 'Action' ) );
+    }
+
+    /**
+     * Returns the status code (for example "5.1.1") of recipient $index, or an empty string.
+     *
+     * @param int $index
+     * @return string
+     */
+    public function getRecipientStatus( $index )
+    {
+        if ( preg_match( '/\d\.\d{1,3}\.\d{1,3}/', $this->recipientField( $index, 'Status' ), $m ) )
+        {
+            return $m[0];
+        }
+        return '';
+    }
+
+    /**
+     * Returns the decoded address of recipient $index.
+     *
+     * Final-Recipient is preferred, Original-Recipient is the fallback.
+     * An empty string is returned if neither is present.
+     *
+     * @param int $index
+     * @return string
+     */
+    public function getRecipientAddress( $index )
+    {
+        foreach ( array( 'Final-Recipient', 'Original-Recipient' ) as $name )
+        {
+            $value = $this->recipientField( $index, $name );
+            if ( $value !== '' )
+            {
+                $decoded = self::decodeRecipient( $value );
+                return $decoded['address'];
+            }
+        }
+        return '';
     }
 }
 ?>

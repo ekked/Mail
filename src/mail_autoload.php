@@ -50,6 +50,8 @@ return array(
     'ezcMailContentDispositionHeader'   => 'Mail/structs/content_disposition_header.php',
     'ezcMailDeliveryStatus'             => 'Mail/parts/delivery_status.php',
     'ezcMailDeliveryStatusParser'       => 'Mail/parser/parts/delivery_status_parser.php',
+    'ezcMailFeedbackReport'             => 'Mail/parts/feedback_report.php',
+    'ezcMailFeedbackReportParser'       => 'Mail/parser/parts/feedback_report_parser.php',
     'ezcMailFile'                       => 'Mail/parts/fileparts/disk_file.php',
     'ezcMailFileParser'                 => 'Mail/parser/parts/file_parser.php',
     'ezcMailFileSet'                    => 'Mail/transports/file/file_set.php',
