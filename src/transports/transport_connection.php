@@ -58,6 +58,20 @@ class ezcMailTransportConnection
     private $options;
 
     /**
+     * The server name the connection was made to, used in messages.
+     *
+     * @var string
+     */
+    private $server;
+
+    /**
+     * The port the connection was made to, used in messages.
+     *
+     * @var int
+     */
+    private $port;
+
+    /**
      * Constructs a new connection to the $server using the port $port.
      *
      * {@link ezcMailTransportOptions} for options you can specify for a
@@ -81,6 +95,8 @@ class ezcMailTransportConnection
     {
         $errno = null;
         $errstr = null;
+        $this->server = $server;
+        $this->port = $port;
         if ( $options === null )
         {
             $this->options = new ezcMailTransportOptions();
@@ -95,14 +111,16 @@ class ezcMailTransportConnection
             {
                 throw new ezcBaseExtensionNotFoundException( 'openssl', null, "PHP not configured --with-openssl." );
             }
-            $this->connection = @stream_socket_client( "ssl://{$server}:{$port}",
-                                                       $errno, $errstr, $this->options->timeout );
+            $scheme = 'ssl';
         }
         else
         {
-            $this->connection = @stream_socket_client( "tcp://{$server}:{$port}",
-                                                       $errno, $errstr, $this->options->timeout );
+            $scheme = 'tcp';
         }
+        $context = stream_context_create( $this->options->connectionOptions );
+        $this->connection = @stream_socket_client( "{$scheme}://{$server}:{$port}",
+                                                   $errno, $errstr, $this->options->timeout,
+                                                   STREAM_CLIENT_CONNECT, $context );
 
         if ( is_resource( $this->connection ) )
         {
@@ -246,6 +264,61 @@ class ezcMailTransportConnection
             }
         }
         throw new ezcMailTransportException( 'Could not read from the stream. It was probably terminated by the host.' );
+    }
+
+    /**
+     * Starts TLS on the open connection (the upgrade after STARTTLS or STLS).
+     *
+     * The crypto method is taken from connectionOptions['ssl']['crypto_method']
+     * when set, otherwise STREAM_CRYPTO_METHOD_TLS_CLIENT. Certificate and peer
+     * name checks follow the stream context the connection was created with.
+     *
+     * @throws ezcMailTransportException
+     *         if the TLS handshake fails or there is no connection
+     */
+    public function enableCrypto()
+    {
+        $message = "Could not start TLS on the connection to {$this->server}:{$this->port}.";
+        if ( !is_resource( $this->connection ) )
+        {
+            throw new ezcMailTransportException( $message );
+        }
+        // bytes buffered before the handshake were sent in the clear (a
+        // man in the middle can append lines to the STARTTLS/STLS reply) and
+        // would otherwise be read later as if they came over TLS
+        $meta = stream_get_meta_data( $this->connection );
+        if ( isset( $meta['unread_bytes'] ) && $meta['unread_bytes'] > 0 )
+        {
+            throw new ezcMailTransportException( $message . ' The server sent data before the TLS handshake.' );
+        }
+        $method = STREAM_CRYPTO_METHOD_TLS_CLIENT;
+        $connectionOptions = $this->options->connectionOptions;
+        if ( isset( $connectionOptions['ssl']['crypto_method'] ) )
+        {
+            $method = $connectionOptions['ssl']['crypto_method'];
+        }
+        $error = null;
+        set_error_handler( function ( $number, $text ) use ( &$error )
+        {
+            $error = $text;
+            return true;
+        } );
+        try
+        {
+            $result = stream_socket_enable_crypto( $this->connection, true, $method );
+        }
+        finally
+        {
+            restore_error_handler();
+        }
+        if ( $result === false || $result === 0 )
+        {
+            if ( $error !== null && $error !== '' )
+            {
+                $message .= ' ' . $error;
+            }
+            throw new ezcMailTransportException( $message );
+        }
     }
 
     /**

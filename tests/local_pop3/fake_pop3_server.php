@@ -48,7 +48,14 @@
  *  - apop:         bool, accept APOP (digest = md5( timestamp . password ))
  *  - messages:     array( array( 'uid' => string, 'raw' => string ) ). Raw
  *                  messages should end with CRLF.
- *  - tls:          reserved, only 'none' is supported
+ *  - tls:          'none' (default), 'starttls' (accept STLS once, then
+ *                  switch to TLS), 'implicit' (TLS right after accept) or
+ *                  'refuse' (answer -ERR to STLS)
+ *  - cert:         path of a PEM file with certificate and key, used by the
+ *                  TLS modes
+ *
+ * The final state also holds "tls" (true when the connection was upgraded)
+ * and "afterTls" (the command lines received after the upgrade).
  */
 class ezcMailFakePop3Session
 {
@@ -61,6 +68,8 @@ class ezcMailFakePop3Session
     private $client;
     private $user = null;
     private $authenticated = false;
+    private $tlsActive = false;
+    private $afterTls = array();
 
     public function __construct( array $config )
     {
@@ -72,9 +81,30 @@ class ezcMailFakePop3Session
         }
     }
 
+    private function tlsMode()
+    {
+        return isset( $this->config['tls'] ) ? $this->config['tls'] : 'none';
+    }
+
+    /**
+     * Switches the client connection to TLS (server side). Returns false when
+     * the handshake fails.
+     */
+    private function enableTls()
+    {
+        $result = @stream_socket_enable_crypto( $this->client, true, STREAM_CRYPTO_METHOD_TLS_SERVER );
+        $this->tlsActive = ( $result === true );
+        return $this->tlsActive;
+    }
+
     public function serve()
     {
-        $server = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $errstr );
+        $options = array();
+        if ( $this->tlsMode() !== 'none' && isset( $this->config['cert'] ) )
+        {
+            $options['ssl'] = array( 'local_cert' => $this->config['cert'], 'verify_peer' => false );
+        }
+        $server = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create( $options ) );
         if ( $server === false )
         {
             fwrite( STDOUT, "ERROR {$errstr}\n" );
@@ -92,7 +122,7 @@ class ezcMailFakePop3Session
         }
         fclose( $server );
         $flags = defined( 'JSON_INVALID_UTF8_SUBSTITUTE' ) ? JSON_INVALID_UTF8_SUBSTITUTE : 0;
-        fwrite( STDOUT, json_encode( array( 'log' => $this->log, 'state' => array( 'messages' => $this->messages ) ), $flags ) . "\n" );
+        fwrite( STDOUT, json_encode( array( 'log' => $this->log, 'state' => array( 'messages' => $this->messages, 'tls' => $this->tlsActive, 'afterTls' => $this->afterTls ) ), $flags ) . "\n" );
         fflush( STDOUT );
     }
 
@@ -110,6 +140,10 @@ class ezcMailFakePop3Session
 
     private function talk()
     {
+        if ( $this->tlsMode() === 'implicit' && !$this->enableTls() )
+        {
+            return;
+        }
         $greeting = isset( $this->config['greeting'] ) ? $this->config['greeting'] : '+OK fake POP3 ready';
         if ( !empty( $this->config['apop'] ) )
         {
@@ -124,6 +158,10 @@ class ezcMailFakePop3Session
                 $line = substr( $buffer, 0, $pos );
                 $buffer = substr( $buffer, $pos + 2 );
                 $this->log[] = $line;
+                if ( $this->tlsActive && $this->tlsMode() === 'starttls' )
+                {
+                    $this->afterTls[] = $line;
+                }
                 if ( $this->dispatch( $line ) === false )
                 {
                     return;
@@ -218,6 +256,16 @@ class ezcMailFakePop3Session
         {
             $caps = isset( $this->config['capabilities'] ) ? $this->config['capabilities'] : array( 'TOP', 'UIDL', 'USER' );
             $this->sendMulti( '+OK capability list follows', implode( "\r\n", $caps ) );
+            return true;
+        }
+        if ( $command === 'STLS' )
+        {
+            if ( $this->tlsMode() === 'starttls' && !$this->tlsActive && !$this->authenticated )
+            {
+                $this->send( '+OK Begin TLS negotiation' );
+                return $this->enableTls();
+            }
+            $this->send( '-ERR STLS not available' );
             return true;
         }
         if ( $command === 'NOOP' )

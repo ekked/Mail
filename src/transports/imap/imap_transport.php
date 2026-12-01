@@ -461,6 +461,45 @@ class ezcMailImapTransport
         }
 
         $this->state = self::STATE_NOT_AUTHENTICATED;
+
+        // a capability code in the greeting is only trusted on a connection
+        // that is not upgraded afterwards: a plain-text greeting can be forged
+        $greetingCapabilities = null;
+        if ( preg_match( '/\[CAPABILITY ([^\]]*)\]/i', $response, $matches ) === 1 )
+        {
+            $greetingCapabilities = array_map( 'strtoupper', explode( ' ', trim( $matches[1] ) ) );
+        }
+
+        if ( $this->options->startTls === true && $this->options->ssl !== true )
+        {
+            $tag = $this->getNextTag();
+            $this->connection->sendData( "{$tag} STARTTLS" );
+            $response = trim( $this->getResponse( $tag ) );
+            if ( $this->responseType( $response ) != self::RESPONSE_OK )
+            {
+                $this->connection->close();
+                $this->connection = null;
+                $this->state = self::STATE_NOT_CONNECTED;
+                throw new ezcMailTransportException( "The IMAP server refused STARTTLS: {$response}." );
+            }
+            try
+            {
+                $this->connection->enableCrypto();
+            }
+            catch ( ezcMailTransportException $e )
+            {
+                $this->connection->close();
+                $this->connection = null;
+                $this->state = self::STATE_NOT_CONNECTED;
+                throw $e;
+            }
+            // what the server announced in the clear is void after the upgrade
+            $this->capabilities = null;
+        }
+        else
+        {
+            $this->capabilities = $greetingCapabilities;
+        }
     }
 
     /**
@@ -641,6 +680,10 @@ class ezcMailImapTransport
         switch ( $method )
         {
             case self::AUTH_LOGIN:
+                if ( $this->serverSupports( 'LOGINDISABLED' ) )
+                {
+                    throw new ezcMailTransportException( "The IMAP server disables LOGIN on this connection (LOGINDISABLED); use STARTTLS, implicit TLS or another authentication method." );
+                }
                 $this->sendLogin( $user, $password );
                 break;
 
@@ -2613,21 +2656,26 @@ class ezcMailImapTransport
         $tag = $this->getNextTag();
         $this->connection->sendData( "{$tag} CAPABILITY" );
 
+        // every untagged CAPABILITY line counts, other untagged lines
+        // (for example "* OK [ALERT]") are skipped up to the tagged reply
+        $capabilities = array();
         $response = $this->connection->getLine();
-        while ( $this->responseType( $response ) != self::RESPONSE_UNTAGGED &&
-                strpos( $response, '* CAPABILITY ' ) === false )
+        while ( strpos( $response, $tag ) !== 0 )
         {
+            if ( strpos( $response, '* CAPABILITY ' ) === 0 )
+            {
+                $capabilities = array_merge( $capabilities, explode( ' ', trim( substr( $response, 13 ) ) ) );
+            }
             $response = $this->connection->getLine();
         }
-        $result = trim( $response );
 
-        $response = trim( $this->getResponse( $tag ) );
+        $response = trim( $this->getResponse( $tag, $response ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
             throw new ezcMailTransportException( "The IMAP server responded negative to the CAPABILITY command: {$response}." );
         }
 
-        return explode( ' ', str_replace( '* CAPABILITY ', '', $result ) );
+        return $capabilities;
     }
 
     /**

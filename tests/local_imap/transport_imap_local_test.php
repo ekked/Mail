@@ -66,6 +66,7 @@ class ezcMailTransportImapLocalTest extends ezcMailTransportImapLocalTestCase
         $imap->disconnect();
 
         $this->assertSame( array(
+            'CAPABILITY', // LOGINDISABLED check before LOGIN
             'LOGIN "user@example.com" "secret-test"',
             'SELECT "INBOX"',
             'SEARCH UNDELETED',

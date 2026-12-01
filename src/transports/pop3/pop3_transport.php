@@ -226,6 +226,32 @@ class ezcMailPop3Transport
             throw new ezcMailTransportException( "The connection to the POP3 server is ok, but a negative response from server was received: '{$this->greeting}'. Try again later." );
         }
         $this->state = self::STATE_AUTHORIZATION;
+
+        // The APOP timestamp stays the one from the greeting of the plain
+        // connection (RFC 2595 allows this).
+        if ( $this->options->startTls === true && $this->options->ssl !== true )
+        {
+            $this->connection->sendData( 'STLS' );
+            $response = trim( $this->connection->getLine() );
+            if ( !$this->isPositiveResponse( $response ) )
+            {
+                $this->connection->close();
+                $this->connection = null;
+                $this->state = self::STATE_NOT_CONNECTED;
+                throw new ezcMailTransportException( "The POP3 server refused STLS: {$response}." );
+            }
+            try
+            {
+                $this->connection->enableCrypto();
+            }
+            catch ( ezcMailTransportException $e )
+            {
+                $this->connection->close();
+                $this->connection = null;
+                $this->state = self::STATE_NOT_CONNECTED;
+                throw $e;
+            }
+        }
     }
 
     /**

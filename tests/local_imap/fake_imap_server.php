@@ -47,7 +47,18 @@
  *                  'raw' => string ) ) ) ). Raw messages should end with CRLF.
  *  - sequence:     array of reply lines, one entry used per unknown command;
  *                  "{tag}" is replaced by the command tag
- *  - tls:          reserved, only 'none' is supported
+ *  - tls:          'none' (default), 'starttls' (accept STARTTLS once, then
+ *                  switch to TLS), 'implicit' (TLS right after accept) or
+ *                  'refuse' (answer NO to STARTTLS)
+ *  - cert:         path of a PEM file with certificate and key, used by the
+ *                  TLS modes
+ *  - capability_reply: array of raw reply lines sent for CAPABILITY instead of
+ *                  the default ("{tag}" is replaced by the command tag)
+ *  - capabilities_plain: the capability string announced before a STARTTLS
+ *                  upgrade (default: the value of "capabilities")
+ *
+ * The final state also holds "tls" (true when the connection was upgraded)
+ * and "afterTls" (the command lines received after the upgrade).
  *
  * Mailbox names in commands are unquoted and decoded from modified UTF-7;
  * the log keeps the raw command, the state holds the decoded names.
@@ -64,11 +75,17 @@ class ezcMailFakeImapSession
     private $client;
     private $sequence;
     private $capabilities;
+    private $tlsActive = false;
+    private $afterTls = array();
 
     public function __construct( array $config )
     {
         $this->config = $config;
         $this->capabilities = isset( $config['capabilities'] ) ? $config['capabilities'] : 'IMAP4rev1 UIDPLUS MOVE';
+        if ( $this->tlsMode() === 'starttls' && isset( $config['capabilities_plain'] ) )
+        {
+            $this->capabilities = $config['capabilities_plain'];
+        }
         $this->sequence = isset( $config['sequence'] ) ? array_values( $config['sequence'] ) : array();
         $mailboxes = isset( $config['mailboxes'] ) ? $config['mailboxes'] : array();
         foreach ( $mailboxes as $name => $mailbox )
@@ -88,9 +105,31 @@ class ezcMailFakeImapSession
         }
     }
 
+    private function tlsMode()
+    {
+        return isset( $this->config['tls'] ) ? $this->config['tls'] : 'none';
+    }
+
+    /**
+     * Switches the client connection to TLS (server side). Returns false when
+     * the handshake fails, for example because the client rejected the
+     * certificate.
+     */
+    private function enableTls()
+    {
+        $result = @stream_socket_enable_crypto( $this->client, true, STREAM_CRYPTO_METHOD_TLS_SERVER );
+        $this->tlsActive = ( $result === true );
+        return $this->tlsActive;
+    }
+
     public function serve()
     {
-        $server = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $errstr );
+        $options = array();
+        if ( $this->tlsMode() !== 'none' && isset( $this->config['cert'] ) )
+        {
+            $options['ssl'] = array( 'local_cert' => $this->config['cert'], 'verify_peer' => false );
+        }
+        $server = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create( $options ) );
         if ( $server === false )
         {
             fwrite( STDOUT, "ERROR {$errstr}\n" );
@@ -126,6 +165,10 @@ class ezcMailFakeImapSession
 
     private function talk()
     {
+        if ( $this->tlsMode() === 'implicit' && !$this->enableTls() )
+        {
+            return;
+        }
         $greeting = isset( $this->config['greeting'] ) ? $this->config['greeting'] : '* OK fake IMAP ready';
         $this->send( $greeting );
         $buffer = '';
@@ -146,6 +189,10 @@ class ezcMailFakeImapSession
                 $line = substr( $buffer, 0, $pos );
                 $buffer = substr( $buffer, $pos + 2 );
                 $this->log[] = $line;
+                if ( $this->tlsActive && $this->tlsMode() === 'starttls' )
+                {
+                    $this->afterTls[] = $line;
+                }
                 if ( $this->dispatch( $line ) === false )
                 {
                     return;
@@ -204,11 +251,38 @@ class ezcMailFakeImapSession
         switch ( $command )
         {
             case 'CAPABILITY':
+                if ( isset( $this->config['capability_reply'] ) )
+                {
+                    foreach ( $this->config['capability_reply'] as $line )
+                    {
+                        $this->send( str_replace( '{tag}', $tag, $line ) );
+                    }
+                    break;
+                }
                 $this->send( "* CAPABILITY {$this->capabilities}" );
                 $this->send( "{$tag} OK CAPABILITY completed" );
                 break;
             case 'NOOP':
                 $this->send( "{$tag} OK NOOP completed" );
+                break;
+            case 'STARTTLS':
+                if ( $this->tlsMode() === 'starttls' && !$this->tlsActive )
+                {
+                    $this->send( "{$tag} OK Begin TLS negotiation now"
+                        . ( isset( $this->config['inject_after_starttls'] ) ? "\r\n" . $this->config['inject_after_starttls'] : '' ) );
+                    if ( !$this->enableTls() )
+                    {
+                        return false;
+                    }
+                    if ( isset( $this->config['capabilities'] ) )
+                    {
+                        $this->capabilities = $this->config['capabilities'];
+                    }
+                }
+                else
+                {
+                    $this->send( "{$tag} NO STARTTLS not available" );
+                }
                 break;
             case 'LOGOUT':
                 $this->send( '* BYE fake IMAP logging out' );
@@ -216,6 +290,18 @@ class ezcMailFakeImapSession
                 return false;
             case 'LOGIN':
                 $this->cmdLogin( $tag, $args );
+                break;
+            case 'AUTHENTICATE':
+                // any token is accepted; the check of the token is not part of the fake
+                if ( count( $args ) >= 1 && strtoupper( $args[0] ) === 'XOAUTH2' )
+                {
+                    $this->user = 'xoauth2';
+                    $this->send( "{$tag} OK AUTHENTICATE completed" );
+                }
+                else
+                {
+                    $this->send( "{$tag} NO Unsupported mechanism" );
+                }
                 break;
             default:
                 $this->dispatchAuthenticated( $tag, $command, $uid, $args );
@@ -817,7 +903,7 @@ class ezcMailFakeImapSession
 
     private function state()
     {
-        return array( 'mailboxes' => $this->mailboxes );
+        return array( 'mailboxes' => $this->mailboxes, 'tls' => $this->tlsActive, 'afterTls' => $this->afterTls );
     }
 }
 
