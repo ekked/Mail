@@ -128,9 +128,16 @@
  *
  * @todo ignore messages of a certain size?
  * @todo // support for signing?
- * @todo listUniqueIdentifiers(): add UIVALIDITY value to UID (like in POP3).
- *       (if necessary).
  *
+ * @property-read int|null $uidValidity
+ *           UIDVALIDITY of the selected mailbox, null if none is selected or
+ *           the server did not announce it.
+ * @property-read int|null $uidNext
+ *           UIDNEXT of the selected mailbox, null if none is selected or the
+ *           server did not announce it.
+ * @property-read int|null $messageCount
+ *           Number of messages (EXISTS) of the selected mailbox, null if none
+ *           is selected or the server did not announce it.
  * @property ezcMailImapTransportOptions $options
  *           Holds the options you can set to the IMAP transport.
  *
@@ -329,11 +336,39 @@ class ezcMailImapTransport
     protected $selectedMailbox = null;
 
     /**
+     * UIDVALIDITY announced when the current mailbox was selected.
+     *
+     * @var int|null
+     */
+    protected $uidValidity = null;
+
+    /**
+     * UIDNEXT announced when the current mailbox was selected.
+     *
+     * @var int|null
+     */
+    protected $uidNext = null;
+
+    /**
+     * Number of messages announced when the current mailbox was selected.
+     *
+     * @var int|null
+     */
+    protected $messageCount = null;
+
+    /**
      * Holds the connection to the IMAP server.
      *
      * @var ezcMailTransportConnection
      */
     protected $connection = null;
+
+    /**
+     * Capabilities of the server, null until first requested.
+     *
+     * @var array(string)|null
+     */
+    protected $capabilities = null;
 
     /**
      * Holds the string which identifies the IMAP server type.
@@ -488,6 +523,15 @@ class ezcMailImapTransport
             case 'options':
                 return $this->options;
 
+            case 'uidValidity':
+                return $this->uidValidity;
+
+            case 'uidNext':
+                return $this->uidNext;
+
+            case 'messageCount':
+                return $this->messageCount;
+
             default:
                 throw new ezcBasePropertyNotFoundException( $name );
         }
@@ -506,6 +550,11 @@ class ezcMailImapTransport
         {
             case 'options':
                 return true;
+
+            case 'uidValidity':
+            case 'uidNext':
+            case 'messageCount':
+                return isset( $this->$name );
 
             default:
                 return false;
@@ -526,11 +575,13 @@ class ezcMailImapTransport
             $this->getResponse( $tag );
             $this->state = self::STATE_LOGOUT;
             $this->selectedMailbox = null;
+            $this->resetSelectionValues();
 
             $this->connection->close();
             $this->connection = null;
             $this->state = self::STATE_NOT_CONNECTED;
         }
+        $this->capabilities = null;
     }
 
     /**
@@ -634,6 +685,8 @@ class ezcMailImapTransport
         {
             $this->state = self::STATE_AUTHENTICATED;
             $this->selectedMailbox = null;
+            // capabilities may differ before and after authentication
+            $this->capabilities = null;
         }
         return true;
     }
@@ -706,18 +759,20 @@ class ezcMailImapTransport
 
         $result = array();
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} LIST \"{$reference}\" \"{$mailbox}\"" );
+        $this->connection->sendData( "{$tag} LIST " . ezcMailImapMailboxName::quote( $reference ) . " " . ezcMailImapMailboxName::quote( $mailbox ) );
         $response = trim( $this->connection->getLine() );
         while ( strpos( $response, '* LIST (' ) !== false )
         {
             // only consider the selectable mailboxes
-            if ( strpos( $response, "\\Noselect" ) === false )
+            if ( strpos( $response, "\\Noselect" ) === false &&
+                 preg_match( '/^\* LIST \(.*?\)\s+(?:NIL|"(?:[^"\\\\]|\\\\.)*")\s+(.+)$/', $response, $matches ) )
             {
-                $response = substr( $response, strpos( $response, "\" " ) + 2 );
-                $response = trim( $response );
-                $response = trim( $response, "\"" );
-                $result[] = $response;
-
+                $name = trim( $matches[1] );
+                if ( strlen( $name ) > 1 && $name[0] === '"' && substr( $name, -1 ) === '"' )
+                {
+                    $name = preg_replace( '/\\\\(["\\\\])/', '$1', substr( $name, 1, -1 ) );
+                }
+                $result[] = ezcMailImapMailboxName::decode( $name );
             }
             $response = $this->connection->getLine();
         }
@@ -830,22 +885,49 @@ class ezcMailImapTransport
         // or STATE_SELECTED_READONLY, depending on the $readOnly parameter
         if ( $readOnly !== true )
         {
-            $this->connection->sendData( "{$tag} SELECT \"{$mailbox}\"" );
+            $this->connection->sendData( "{$tag} SELECT " . ezcMailImapMailboxName::quote( $mailbox ) );
             $state = self::STATE_SELECTED;
         }
         else
         {
-            $this->connection->sendData( "{$tag} EXAMINE \"{$mailbox}\"" );
+            $this->connection->sendData( "{$tag} EXAMINE " . ezcMailImapMailboxName::quote( $mailbox ) );
             $state = self::STATE_SELECTED_READONLY;
+        }
+
+        // The untagged lines of the response carry UIDVALIDITY, UIDNEXT and
+        // the message count; read them up to the tagged line.
+        $this->resetSelectionValues();
+        $uidValidity = null;
+        $uidNext = null;
+        $messageCount = null;
+        $response = $this->connection->getLine();
+        while ( $response !== false && $response !== null && strpos( $response, $tag . ' ' ) !== 0 )
+        {
+            if ( preg_match( '/\[UIDVALIDITY (\d+)\]/i', $response, $matches ) )
+            {
+                $uidValidity = (int) $matches[1];
+            }
+            elseif ( preg_match( '/\[UIDNEXT (\d+)\]/i', $response, $matches ) )
+            {
+                $uidNext = (int) $matches[1];
+            }
+            elseif ( preg_match( '/^\* (\d+) EXISTS/i', $response, $matches ) )
+            {
+                $messageCount = (int) $matches[1];
+            }
+            $response = $this->connection->getLine();
         }
 
         // if the selecting of the mailbox fails (with "NO" or "BAD" response
         // from the server), $state reverts to STATE_AUTHENTICATED
-        $response = trim( $this->getResponse( $tag ) );
+        $response = trim( (string) $response );
         if ( $this->responseType( $response ) == self::RESPONSE_OK )
         {
             $this->state = $state;
             $this->selectedMailbox = $mailbox;
+            $this->uidValidity = $uidValidity;
+            $this->uidNext = $uidNext;
+            $this->messageCount = $messageCount;
         }
         else
         {
@@ -879,7 +961,7 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} CREATE \"{$mailbox}\"" );
+        $this->connection->sendData( "{$tag} CREATE " . ezcMailImapMailboxName::quote( $mailbox ) );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
@@ -919,7 +1001,7 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} RENAME \"{$mailbox}\" \"{$newName}\"" );
+        $this->connection->sendData( "{$tag} RENAME " . ezcMailImapMailboxName::quote( $mailbox ) . " " . ezcMailImapMailboxName::quote( $newName ) );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
@@ -958,7 +1040,7 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} DELETE \"{$mailbox}\"" );
+        $this->connection->sendData( "{$tag} DELETE " . ezcMailImapMailboxName::quote( $mailbox ) );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
@@ -1010,6 +1092,7 @@ class ezcMailImapTransport
      */
     public function copyMessages( $messages, $destination )
     {
+        $this->assertMessageSet( $messages );
         $uid = ( $this->options->uidReferencing ) ? self::UID : self::NO_UID;
 
         if ( $this->state != self::STATE_SELECTED &&
@@ -1019,12 +1102,86 @@ class ezcMailImapTransport
         }
 
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} {$uid}COPY {$messages} \"{$destination}\"" );
+        $this->connection->sendData( "{$tag} {$uid}COPY {$messages} " . ezcMailImapMailboxName::quote( $destination ) );
 
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
             throw new ezcMailTransportException( "The IMAP server could not copy '{$messages}' to '{$destination}': {$response}." );
+        }
+        return true;
+    }
+
+    /**
+     * Returns true if the server announces the capability $name.
+     *
+     * The capabilities are requested with {@link capability()} on first use
+     * and kept for the rest of the connection. The comparison ignores case.
+     *
+     * @throws ezcMailTransportException
+     *         if the capabilities can not be requested
+     * @param string $name
+     * @return bool
+     */
+    public function serverSupports( $name )
+    {
+        if ( $this->capabilities === null )
+        {
+            $this->capabilities = array_map( 'strtoupper', $this->capability() );
+        }
+        return in_array( strtoupper( $name ), $this->capabilities, true );
+    }
+
+    /**
+     * Moves the messages $messages to the mailbox $destination.
+     *
+     * Uses the MOVE command if the server supports it, otherwise
+     * {@link copyMessages()} followed by setting the flag \Deleted on the
+     * messages. A failing copy or move throws before anything is flagged.
+     * The messages are numbered like in the other commands (UID or sequence
+     * number, depending on the option uidReferencing).
+     *
+     * A mailbox must be selected read-write. Call {@link expunge()} to remove
+     * the flagged messages from the source mailbox if MOVE is not supported.
+     *
+     * @throws ezcMailTransportException
+     *         if no mailbox is selected read-write, or the server refuses
+     * @param string $messages Message numbers or UIDs, as a set ("4", "4,7", "4:7")
+     * @param string $destination
+     * @return bool
+     */
+    public function moveMessages( $messages, $destination )
+    {
+        $this->assertMessageSet( $messages );
+        if ( $this->state != self::STATE_SELECTED )
+        {
+            throw new ezcMailTransportException( "Can't call moveMessages() on the IMAP transport when a mailbox is not selected read-write." );
+        }
+
+        $uid = ( $this->options->uidReferencing ) ? self::UID : self::NO_UID;
+
+        if ( $this->serverSupports( 'MOVE' ) )
+        {
+            $tag = $this->getNextTag();
+            $this->connection->sendData( "{$tag} {$uid}MOVE {$messages} " . ezcMailImapMailboxName::quote( $destination ) );
+
+            $response = trim( $this->getResponse( $tag ) );
+            if ( $this->responseType( $response ) != self::RESPONSE_OK )
+            {
+                throw new ezcMailTransportException( "The IMAP server could not move '{$messages}' to '{$destination}': {$response}." );
+            }
+            return true;
+        }
+
+        $this->copyMessages( $messages, $destination );
+
+        $tag = $this->getNextTag();
+        $this->connection->sendData( "{$tag} {$uid}STORE {$messages} +FLAGS (\\Deleted)" );
+
+        $response = trim( $this->getResponse( $tag ) );
+        if ( $this->responseType( $response ) != self::RESPONSE_OK )
+        {
+            throw new ezcMailTransportException( "The IMAP server could not flag '{$messages}' as deleted after copying them to '{$destination}': {$response}." );
         }
         return true;
     }
@@ -1487,8 +1644,6 @@ class ezcMailImapTransport
      * Before calling this method, a connection to the IMAP server must be
      * established and a user must be authenticated successfully, and a mailbox
      * must be selected.
-     *
-     * @todo add UIVALIDITY value to UID (like in POP3) (if necessary).
      *
      * @throws ezcMailTransportException
      *         if a mailbox is not selected
@@ -2481,6 +2636,12 @@ class ezcMailImapTransport
      * This method permanently deletes the messages marked for deletion by
      * the method {@link delete()}.
      *
+     * If $uids is null, a plain EXPUNGE is sent. If $uids is a UID set string
+     * (for example "4,7" or "4:7") and the server supports UIDPLUS, UID EXPUNGE
+     * is sent and only the messages of that set which are flagged deleted are
+     * removed. Without UIDPLUS every message flagged deleted goes, because
+     * the server has no way to limit the command to a set.
+     *
      * Before calling this method, a connection to the IMAP server must be
      * established and a user must be authenticated successfully, and a mailbox
      * must be selected.
@@ -2488,21 +2649,103 @@ class ezcMailImapTransport
      * @throws ezcMailTransportException
      *         if a mailbox was not selected
      *         or if the server sent a negative response
+     * @throws ezcBaseValueException
+     *         if $uids is neither null nor a valid UID set string
+     * @param string $uids
      */
-    public function expunge()
+    public function expunge( $uids = null )
     {
         if ( $this->state != self::STATE_SELECTED )
         {
             throw new ezcMailTransportException( "Can not issue EXPUNGE command if a mailbox is not selected." );
         }
 
+        $command = "EXPUNGE";
+        if ( $uids !== null )
+        {
+            if ( !is_string( $uids ) || !preg_match( '/^(\d+|\*)(:(\d+|\*))?(,(\d+|\*)(:(\d+|\*))?)*$/', $uids ) )
+            {
+                throw new ezcBaseValueException( 'uids', $uids, 'UID set string' );
+            }
+            if ( $this->serverSupports( 'UIDPLUS' ) )
+            {
+                $command = "UID EXPUNGE {$uids}";
+            }
+        }
+
         $tag = $this->getNextTag();
-        $this->connection->sendData( "{$tag} EXPUNGE" );
+        $this->connection->sendData( "{$tag} {$command}" );
         $response = trim( $this->getResponse( $tag ) );
         if ( $this->responseType( $response ) != self::RESPONSE_OK )
         {
             throw new ezcMailTransportException( "EXPUNGE failed: {$response}." );
         }
+    }
+
+    /**
+     * Returns an {@link ezcMailImapSet} with the messages of the current
+     * mailbox whose UID is greater than $uid, in ascending UID order.
+     *
+     * The set always references messages by UID, regardless of the option
+     * uidReferencing.
+     *
+     * Before calling this method, a connection to the IMAP server must be
+     * established and a user must be authenticated successfully, and a mailbox
+     * must be selected.
+     *
+     * @throws ezcMailTransportException
+     *         if a mailbox is not selected
+     *         or if the server sent a negative response
+     * @throws ezcBaseValueException
+     *         if $uid is not an integer greater than or equal to 0
+     * @param int $uid
+     * @param bool $deleteFromServer
+     * @return ezcMailImapSet
+     */
+    public function fetchSinceUid( $uid, $deleteFromServer = false )
+    {
+        if ( !is_int( $uid ) || $uid < 0 )
+        {
+            throw new ezcBaseValueException( 'uid', $uid, 'int >= 0' );
+        }
+
+        if ( $this->state != self::STATE_SELECTED &&
+             $this->state != self::STATE_SELECTED_READONLY )
+        {
+            throw new ezcMailTransportException( "Can't call fetchSinceUid() on the IMAP transport when a mailbox is not selected." );
+        }
+
+        $matchingMessages = array();
+        $tag = $this->getNextTag();
+        $first = $uid + 1;
+        $this->connection->sendData( "{$tag} UID SEARCH UID {$first}:*" );
+
+        $response = $this->getResponse( '* SEARCH' );
+        if ( strpos( $response, '* SEARCH' ) !== false )
+        {
+            $ids = trim( substr( trim( $response ), 9 ) );
+            if ( $ids !== "" )
+            {
+                foreach ( preg_split( '/\s+/', $ids ) as $id )
+                {
+                    // "n:*" with n above the highest UID answers the highest UID
+                    if ( (int) $id > $uid )
+                    {
+                        $matchingMessages[] = (int) $id;
+                    }
+                }
+            }
+        }
+
+        $response = trim( $this->getResponse( $tag, $response ) );
+        if ( $this->responseType( $response ) != self::RESPONSE_OK )
+        {
+            throw new ezcMailTransportException( "The IMAP server could not search the messages since UID {$uid}: {$response}." );
+        }
+
+        sort( $matchingMessages, SORT_NUMERIC );
+
+        return new ezcMailImapSet( $this->connection, array_values( array_unique( $matchingMessages ) ), $deleteFromServer, array( 'uidReferencing' => true ) );
     }
 
     /**
@@ -2552,11 +2795,11 @@ class ezcMailImapTransport
                 $flags[$i] = '\\' . $this->normalizeFlag( $flags[$i] );
             }
             $flagList = implode( ' ', $flags );
-            $command = "{$tag} APPEND \"{$mailbox}\" ({$flagList}) {{$mailSize}}";
+            $command = "{$tag} APPEND " . ezcMailImapMailboxName::quote( $mailbox ) . " ({$flagList}) {{$mailSize}}";
         }
         else
         {
-            $command = "{$tag} APPEND \"{$mailbox}\" {{$mailSize}}";
+            $command = "{$tag} APPEND " . ezcMailImapMailboxName::quote( $mailbox ) . " {{$mailSize}}";
         }
 
         $this->connection->sendData( $command );
@@ -2784,6 +3027,31 @@ class ezcMailImapTransport
             $response = $this->connection->getLine();
         }
         return $response;
+    }
+
+    /**
+     * Throws if $messages is not a message set ("4", "4,7", "4:7", "4:*").
+     *
+     * @throws ezcBaseValueException
+     * @param mixed $messages
+     */
+    protected function assertMessageSet( $messages )
+    {
+        if ( !is_string( $messages ) && !is_int( $messages ) ||
+             !preg_match( '/^(\d+|\*)(:(\d+|\*))?(,(\d+|\*)(:(\d+|\*))?)*$/D', (string) $messages ) )
+        {
+            throw new ezcBaseValueException( 'messages', $messages, 'message set string' );
+        }
+    }
+
+    /**
+     * Forgets UIDVALIDITY, UIDNEXT and the message count of the selection.
+     */
+    protected function resetSelectionValues()
+    {
+        $this->uidValidity = null;
+        $this->uidNext = null;
+        $this->messageCount = null;
     }
 
     /**
