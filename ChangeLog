@@ -1,3 +1,30 @@
+1.10.6 - Wednesday 9 December 2026
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- Fixed: SMTP reads the extensions of the EHLO reply line by line and
+  without regard to case (RFC 5321, 2.4), so a server that announces
+  "starttls" or "auth plain" in lower case is understood. connectionType
+  'tls' issues STARTTLS whether or not a user name is set (an IP-allowlisted
+  relay on port 587 needs no AUTH), sends EHLO again once TLS is on and
+  takes the AUTH methods only from that second reply (RFC 3207, 4.2).
+- Fixed: SMTP falls back to HELO only when the server rejects EHLO with a
+  permanent (5xx) reply (RFC 5321, 4.1.4). A temporary reply such as 421
+  ends the session with an ezcMailTransportSmtpException instead of trying
+  HELO on a server that is going away.
+- Added: The fake SMTP server of tests/local_smtp speaks STARTTLS (option
+  'tls', with a throwaway self-signed SHA-256 certificate), and
+  tests/local_smtp/transport_smtp_ehlo_test.php covers STARTTLS without
+  authentication, STARTTLS with authentication, a lower-case STARTTLS
+  keyword, no STARTTLS after the HELO fallback, no HELO after a 421, and the
+  unchanged AUTH path without TLS.
+
+  Note: installations that still load the upstream zetacomponents/mail
+  package (or an expcomponents-mail older than 1.10.3) send HELO when no
+  user name is set, so 'tls' without authentication fails there with "SMTP
+  server does not accept the STARTTLS command". This fork has sent EHLO
+  first since 1.10.3.
+
+
 1.10.5 - Thursday 26 November 2026
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
