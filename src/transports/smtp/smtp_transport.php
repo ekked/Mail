@@ -618,34 +618,51 @@ class ezcMailSmtpTransport implements ezcMailTransport
     protected function login()
     {
         // Always start with EHLO, as the extensions announced in the reply
-        // (STARTTLS, AUTH) are needed even if no user name is set. Servers
-        // which do not support ESMTP get HELO.
+        // (STARTTLS, AUTH) are needed even if no user name is set: a relay
+        // that allows the sender by its IP address still requires STARTTLS
+        // for 'tls'. HELO is sent only if the server does not know EHLO,
+        // which it says with a permanent (5xx) reply (RFC 5321, 4.1.4); any
+        // other reply ends the session with an error.
         $this->sendData( 'EHLO ' . $this->senderHost );
-        if ( $this->getReplyCode( $response ) !== '250' )
+        $replyCode = $this->getReplyCode( $response );
+        if ( $replyCode !== '250' )
         {
+            if ( substr( $replyCode, 0, 1 ) !== '5' )
+            {
+                throw new ezcMailTransportSmtpException( "HELO/EHLO failed with error: {$response}." );
+            }
             $this->sendData( 'HELO ' . $this->senderHost );
             if ( $this->getReplyCode( $response ) !== '250' )
             {
                 throw new ezcMailTransportSmtpException( "HELO/EHLO failed with error: {$response}." );
             }
+            // a HELO reply announces no extensions
+            $capabilities = array();
+        }
+        else
+        {
+            $capabilities = self::parseEhloCapabilities( $response );
         }
 
-        // setup TLS connection before continuing with AUTH
+        // setup TLS connection before continuing with AUTH, whether or not
+        // a user name is set
         if ( $this->options->connectionType == 'tls' )
         {
-            if ( !preg_match( "/250[- ]STARTTLS/", $response) )
+            if ( !isset( $capabilities['STARTTLS'] ) )
             {
                 throw new ezcMailTransportSmtpException( 'SMTP server does not accept the STARTTLS command.' );
             }
 
             $this->startTls();
 
-            // need to redo HELO after TLS negotiation
+            // the extensions announced before TLS are void (RFC 3207, 4.2):
+            // send EHLO again and use only what it announces
             $this->sendData( 'EHLO ' . $this->senderHost );
             if ( $this->getReplyCode( $response ) !== '250' )
             {
                 throw new ezcMailTransportSmtpException( "HELO/EHLO failed with error: {$response}." );
             }
+            $capabilities = self::parseEhloCapabilities( $response );
         }
 
         // do authentication
@@ -657,12 +674,8 @@ class ezcMailSmtpTransport implements ezcMailTransport
             }
             else
             {
-                preg_match( "/250[- ]AUTH[= ](.*)/", $response, $matches );
-                if ( count( $matches ) > 0 )
-                {
-                    $methods = explode( ' ', trim( $matches[1] ) );
-                }
-                if ( count( $matches ) === 0 || count( $methods ) === 0 )
+                $methods = isset( $capabilities['AUTH'] ) ? $capabilities['AUTH'] : array();
+                if ( count( $methods ) === 0 )
                 {
                     throw new ezcMailTransportSmtpException( 'SMTP server does not accept the AUTH command.' );
                 }
@@ -701,6 +714,55 @@ class ezcMailSmtpTransport implements ezcMailTransport
             }
         }
         $this->status = self::STATUS_AUTHENTICATED;
+    }
+
+    /**
+     * Returns the extensions announced in the EHLO reply $response.
+     *
+     * The keys are the extension keywords in upper case (keywords are not
+     * case sensitive, RFC 5321, 2.4), the values the parameters that follow
+     * the keyword. The first line (the greeting) is skipped. The obsolete
+     * form "AUTH=LOGIN PLAIN" that some servers still send is read as AUTH.
+     * For AUTH, the method names are returned in upper case and without
+     * duplicates, so a server that sends both forms lists each method once.
+     *
+     * <code>
+     *   // "250-mail.example.com\r\n250-starttls\r\n250 AUTH PLAIN LOGIN\r\n"
+     *   array( 'STARTTLS' => array(), 'AUTH' => array( 'PLAIN', 'LOGIN' ) )
+     * </code>
+     *
+     * @param string $response
+     * @return array(string=>array(string))
+     */
+    protected static function parseEhloCapabilities( $response )
+    {
+        $capabilities = array();
+        $lines = preg_split( "/\r\n|\n|\r/", trim( $response ) );
+        array_shift( $lines );
+        foreach ( $lines as $line )
+        {
+            if ( !preg_match( '/^250[- ](.*)$/', $line, $matches ) )
+            {
+                continue;
+            }
+            $parts = preg_split( '/[ =]+/', trim( $matches[1] ), -1, PREG_SPLIT_NO_EMPTY );
+            if ( count( $parts ) === 0 )
+            {
+                continue;
+            }
+            $keyword = strtoupper( array_shift( $parts ) );
+            if ( $keyword === 'AUTH' )
+            {
+                $parts = array_map( 'strtoupper', $parts );
+                if ( isset( $capabilities['AUTH'] ) )
+                {
+                    $parts = array_merge( $capabilities['AUTH'], $parts );
+                }
+                $parts = array_values( array_unique( $parts ) );
+            }
+            $capabilities[$keyword] = $parts;
+        }
+        return $capabilities;
     }
 
     /**

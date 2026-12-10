@@ -35,6 +35,10 @@
  * Configuration keys:
  *  - ehlo:     reply to EHLO (default: "250 localhost")
  *  - helo:     reply to HELO (default: "250 localhost")
+ *  - tls:      answer STARTTLS with 220 and switch the connection to TLS,
+ *              with a self-signed certificate made at start (default: false;
+ *              without it STARTTLS gets the next "sequence" reply)
+ *  - ehlo_tls: reply to EHLO once TLS is on (default: the "ehlo" reply)
  *  - sequence: replies used, in order, for AUTH commands and for every line
  *              which is not a known SMTP command (e.g. AUTH continuation
  *              lines)
@@ -47,7 +51,28 @@
  */
 
 $config = json_decode( base64_decode( $argv[1] ), true );
-$config += array( 'ehlo' => '250 localhost', 'helo' => '250 localhost', 'sequence' => array() );
+$config += array( 'ehlo' => '250 localhost', 'helo' => '250 localhost', 'sequence' => array(), 'tls' => false );
+$config += array( 'ehlo_tls' => $config['ehlo'] );
+
+$certificate = null;
+if ( $config['tls'] )
+{
+    // A throwaway self-signed certificate, removed when the server ends
+    // SHA-256: hosts with a strict crypto policy refuse the SHA-1 default
+    $options = array( 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'digest_alg' => 'sha256' );
+    $key = openssl_pkey_new( $options );
+    $csr = openssl_csr_new( array( 'commonName' => 'localhost' ), $key, $options );
+    $x509 = openssl_csr_sign( $csr, null, $key, 1, $options );
+    openssl_x509_export( $x509, $pem );
+    openssl_pkey_export( $key, $pemKey );
+    $certificate = tempnam( sys_get_temp_dir(), 'ezc_mail_fake_smtp_' );
+    file_put_contents( $certificate, $pem . $pemKey );
+    register_shutdown_function( function () use ( $certificate )
+    {
+        @unlink( $certificate );
+    } );
+}
+$encrypted = false;
 
 $server = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $errstr );
 if ( $server === false )
@@ -96,7 +121,30 @@ while ( ( $line = fgets( $connection ) ) !== false )
     switch ( $command )
     {
         case 'EHLO':
-            $reply( $config['ehlo'] );
+            $reply( $encrypted ? $config['ehlo_tls'] : $config['ehlo'] );
+            break;
+
+        case 'STARTTLS':
+            if ( $certificate === null || $encrypted )
+            {
+                $reply( count( $config['sequence'] ) ? array_shift( $config['sequence'] ) : '502 Unexpected' );
+                break;
+            }
+            $reply( '220 Ready to start TLS' );
+            stream_context_set_option( $connection, 'ssl', 'local_cert', $certificate );
+            stream_context_set_option( $connection, 'ssl', 'verify_peer', false );
+            $handshake = @stream_socket_enable_crypto( $connection, true, STREAM_CRYPTO_METHOD_TLS_SERVER );
+            // the certificate is loaded; a server stopped by a signal runs no
+            // shutdown function, so it goes now
+            @unlink( $certificate );
+            if ( !$handshake )
+            {
+                $error = error_get_last();
+                $log[] = array( 'tls-failed', ( $error ? $error['message'] : '' ) . ' ' . (string) openssl_error_string() );
+                break 2;
+            }
+            $encrypted = true;
+            $log[] = array( 'tls', '' );
             break;
 
         case 'HELO':
