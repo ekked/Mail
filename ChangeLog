@@ -17,6 +17,10 @@
   authentication, STARTTLS with authentication, a lower-case STARTTLS
   keyword, no STARTTLS after the HELO fallback, no HELO after a 421, and the
   unchanged AUTH path without TLS.
+- Fixed: tests/parts/multipart_test.php testBoundaryIsRandom failed now and
+  then (CI job "PHP: 8.3" on the merge of pull request #10): a random hex
+  boundary contained the runner's 4-digit process id by chance. The test
+  now fails only if every one of five boundaries contains it. Tests only.
 
   Note: installations that still load the upstream zetacomponents/mail
   package (or an expcomponents-mail older than 1.10.3) send HELO when no

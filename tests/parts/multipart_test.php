@@ -268,7 +268,17 @@ class ezcMailMultipartTest extends ezcTestCase
         // RFC 2046, section 5.1.1: at most 70 characters out of bchars
         $this->assertMatchesRegularExpression( '/^=_[0-9a-f]{32}$/', $part1->boundary );
         $this->assertNotEquals( $part1->boundary, $part2->boundary );
-        $this->assertStringNotContainsString( (string) getmypid(), $part1->boundary );
+        // The boundary is not derived from the process id. A random hex
+        // string contains a short pid now and then by chance, so only a pid
+        // found in every one of several boundaries counts as derived.
+        $pid = (string) getmypid();
+        $withPid = 0;
+        for ( $i = 0; $i < 5; $i++ )
+        {
+            $part = new ezcMailMultipartMixed();
+            $withPid += strpos( $part->boundary, $pid ) !== false ? 1 : 0;
+        }
+        $this->assertLessThan( 5, $withPid, 'Every boundary contains the process id.' );
         $this->assertStringContainsString( 'boundary="' . $part1->boundary . '"', $part1->getHeader( 'Content-Type' ) );
     }
 
